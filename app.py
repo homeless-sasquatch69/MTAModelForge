@@ -163,7 +163,7 @@ class Settings:
         "author": "",
         "output_dir": "",
         "open_after_save": True,
-        "update_repo": "",
+        "update_repo": "homeless-sasquatch69/VehicleModBuilder",
         "check_updates_on_start": False,
     }
 
