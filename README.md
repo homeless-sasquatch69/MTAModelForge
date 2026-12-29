@@ -1,5 +1,7 @@
 # Model Mod Builder
 
+Repo: https://github.com/homeless-sasquatch69/VehicleModBuilder
+
 Turn a TXD texture file and a DFF model file into a ready MTA resource.
 
 Works for vehicles, peds, weapons and any custom model ID.
