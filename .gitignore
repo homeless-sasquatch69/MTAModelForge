@@ -1,0 +1,15 @@
+# Build output
+dist/
+build/
+*.spec.bak
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Local settings
+settings.json
+
+# Temp
+scratchpad/

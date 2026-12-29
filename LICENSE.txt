@@ -1,0 +1,15 @@
+Model Mod Builder 1.0.0
+
+This app is free to use, copy and share.
+It is made for MTA:SA model mods (vehicles, peds, weapons and custom IDs).
+
+This software comes as it is, with no warranty.
+The author is not responsible for any damage or data loss caused by its use.
+
+What the app does:
+- Reads .txd and .dff files that you choose.
+- Shows a 3D preview of the .dff model.
+- Writes a new MTA resource folder (meta.xml, client.lua, .txd, .dff).
+
+The app saves its settings in %APPDATA%\ModelModBuilder\settings.json.
+Uninstalling removes the program files, the shortcuts and that settings folder.
