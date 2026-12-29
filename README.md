@@ -2,6 +2,8 @@
 
 Repo: https://github.com/homeless-sasquatch69/VehicleModBuilder
 
+Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash).
+
 Turn a TXD texture file and a DFF model file into a ready MTA resource.
 
 Works for vehicles, peds, weapons and any custom model ID.

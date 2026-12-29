@@ -659,6 +659,9 @@ class BuilderApp:
                                      fg=DIM, font=(FONT, 9), justify="left",
                                      anchor="w", wraplength=780)
         self.status_label.grid(row=0, column=0, sticky="w")
+        tk.Label(foot, text="Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash)", bg=BG,
+                 fg="#5f7184", font=(FONT, 8)).grid(row=0, column=2, sticky="e",
+                 padx=(16, 0))
 
     def _file_row(self, panel, badge, name_var, size_var, command):
         row = tk.Frame(panel, bg=PANEL)
