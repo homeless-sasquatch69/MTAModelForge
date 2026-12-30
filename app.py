@@ -287,6 +287,8 @@ class PreviewWindow:
         win.transient(app.root)
         try:
             win.attributes("-topmost", True)
+            win.lift()
+            win.focus_force()
         except tk.TclError:
             pass
 
