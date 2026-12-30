@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 import urllib.request
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -31,7 +32,7 @@ CHANGELOG = [
     ("1.0.3", "Current version",
      "- Renamed the app to MTA Model Forge.\n"
      "- New dark custom title bar with minimize, maximize and close buttons.\n"
-     "- Settings pop-up slides in smoothly; the main page stays visible and blurred.\n"
+     "- Settings pop-up slides in smoothly at about 60 fps; the main page stays visible and blurred.\n"
      "- Settings scrolls with the mouse wheel and the changelog scrolls with it.\n"
      "- Back button works; Esc and a click outside the card also close Settings.\n"
      "- The 'made by an AI' note is now at the very bottom of the Settings content.\n"
@@ -738,6 +739,9 @@ class BuilderApp:
         self._settings_backdrop_id = None
         self._settings_back_btn = None
         self._backdrop_frames = []
+        self._backdrop_shown_idx = -1
+        self._backdrop_cache = None
+        self._backdrop_warm_id = None
         self._settings_done_var = None
         # Custom window chrome (title bar, resize grips)
         self._custom_chrome = sys.platform.startswith("win")
@@ -771,6 +775,13 @@ class BuilderApp:
         self._update_author_label()
         if self.settings.get("check_updates_on_start"):
             self.root.after(3000, lambda: self._check_for_updates(silent=True))
+        if not getattr(root, "_mta_cfg_bound", False):
+            try:
+                root.bind("<Configure>", self._on_root_configure, add="+")
+                root._mta_cfg_bound = True
+            except tk.TclError:
+                pass
+        self._schedule_backdrop_warm(600)
 
     # ---------------- window chrome (custom title bar) ----------------
     def _work_area(self):
@@ -1715,15 +1726,94 @@ class BuilderApp:
         except tk.TclError:
             pass
 
-    def _prepare_backdrop(self):
-        """Take a picture of the window and make blurred, dimmed versions."""
-        self._backdrop_frames = []
-        w = max(self.root.winfo_width(), 100)
-        h = max(self.root.winfo_height(), 100)
-        frames = []
+    # (blur radius in full pixels, brightness) for the backdrop
+    BACKDROP_LEVELS = [(11.5, 0.50)]
+
+    def _on_root_configure(self, event):
+        if event.widget is not self.root:
+            return
+        self._schedule_backdrop_warm(500)
+
+    def _backdrop_geom_key(self):
+        return (max(self.root.winfo_width(), 100),
+                max(self.root.winfo_height(), 100),
+                self.root.winfo_rootx(), self.root.winfo_rooty())
+
+    def _schedule_backdrop_warm(self, delay=800):
+        """Make the blurred backdrop in the background while the app is idle."""
+        if self._settings_open or self._settings_closing:
+            return
+        if self._backdrop_warm_id is not None:
+            try:
+                self.root.after_cancel(self._backdrop_warm_id)
+            except tk.TclError:
+                pass
+        self._backdrop_warm_id = None
         try:
-            import io
-            from PIL import Image, ImageEnhance, ImageFilter, ImageGrab
+            self._backdrop_warm_id = self.root.after(
+                delay, self._start_backdrop_warm)
+        except tk.TclError:
+            pass
+
+    def _start_backdrop_warm(self):
+        self._backdrop_warm_id = None
+        try:
+            if self._settings_open or self._settings_closing:
+                return
+            if not self.root.winfo_viewable():
+                return
+            geom = self._backdrop_geom_key()
+            if self._backdrop_cache and self._backdrop_cache.get("geom") == geom:
+                return
+            crop = self._grab_window_image(geom[0], geom[1])
+            if crop is None:
+                return
+            result = {}
+            w, h = geom[0], geom[1]
+
+            def work():
+                try:
+                    result["data"] = self._encode_backdrop_frames(crop, w, h)
+                except Exception:
+                    result["data"] = []
+                result["done"] = True
+
+            threading.Thread(target=work, daemon=True).start()
+            self._collect_backdrop_frames(result, geom, [])
+        except tk.TclError:
+            pass
+
+    def _collect_backdrop_frames(self, result, geom, frames):
+        """Turn ready PNG data into PhotoImages on the main thread, one by one."""
+        if not result.get("done"):
+            try:
+                self.root.after(16, lambda: self._collect_backdrop_frames(
+                    result, geom, frames))
+            except tk.TclError:
+                pass
+            return
+        data = result.get("data") or []
+        if not data or len(frames) >= len(data):
+            try:
+                if data and self._backdrop_geom_key() == geom:
+                    self._backdrop_cache = {"geom": geom, "frames": frames}
+                    self._warm_settings_view()
+            except tk.TclError:
+                pass
+            return
+        try:
+            frames.append(tk.PhotoImage(data=data[len(frames)]))
+        except Exception:
+            return
+        try:
+            self.root.after(10, lambda: self._collect_backdrop_frames(
+                result, geom, frames))
+        except tk.TclError:
+            pass
+
+    def _grab_window_image(self, w, h):
+        try:
+            from PIL import ImageGrab
             full = ImageGrab.grab()
             rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
             sw = max(self.root.winfo_screenwidth(), 1)
@@ -1732,32 +1822,83 @@ class BuilderApp:
             sy = full.height / sh
             box = (int(rx * sx), int(ry * sy),
                    int((rx + w) * sx), int((ry + h) * sy))
-            crop = full.crop(box)
-            small = crop.resize((max(40, w // 4), max(40, h // 4)),
-                                Image.BILINEAR)
-            # (blur radius in full pixels, brightness)
-            levels = [(0.0, 0.92), (1.6, 0.80), (3.2, 0.68),
-                      (5.0, 0.58), (7.0, 0.52), (9.0, 0.48)]
-            for radius, dim in levels:
-                img = small
-                if radius > 0:
-                    img = img.filter(ImageFilter.GaussianBlur(radius / 4.0))
-                img = ImageEnhance.Brightness(img).enhance(dim)
-                img = img.resize((w, h), Image.BILINEAR)
-                buf = io.BytesIO()
-                img.save(buf, format="PNG")
-                frames.append(tk.PhotoImage(
-                    data=base64.b64encode(buf.getvalue()).decode("ascii")))
+            return full.crop(box)
+        except Exception:
+            return None
+
+    def _encode_backdrop_frames(self, crop, w, h):
+        import io
+        from PIL import Image, ImageEnhance, ImageFilter
+        small = crop.resize((max(40, w // 4), max(40, h // 4)),
+                            Image.BILINEAR)
+        out = []
+        for radius, dim in self.BACKDROP_LEVELS:
+            img = small
+            if radius > 0:
+                img = img.filter(ImageFilter.GaussianBlur(radius / 4.0))
+            img = ImageEnhance.Brightness(img).enhance(dim)
+            img = img.resize((w, h), Image.BILINEAR)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", compress_level=1)
+            out.append(base64.b64encode(buf.getvalue()).decode("ascii"))
+        return out
+
+    def _warm_settings_view(self):
+        """Build and draw the Settings view off-screen so the first open is smooth."""
+        if self._settings_open or self._settings_closing:
+            return
+        try:
+            if self._settings_overlay is None:
+                self._build_settings_view()
+            self.s_author.set(self.settings.get("author"))
+            self.s_output.set(self.settings.get("output_dir"))
+            self.s_open.set(bool(self.settings.get("open_after_save")))
+            self.s_repo.set(self.settings.get("update_repo"))
+            self.s_auto.set(bool(self.settings.get("check_updates_on_start")))
+            self._backdrop_frames = self._backdrop_cache["frames"]
+            self._backdrop_shown_idx = -1
+            ov = self._settings_overlay
+            ov.place(x=-20000, y=0, relwidth=1, relheight=1)
+            self.root.update_idletasks()
+            self._set_backdrop_frame(0.0)
+            self._place_settings_card(self.SLIDE_PX)
+            self.root.update_idletasks()
+            ov.place_forget()
+            self._backdrop_shown_idx = -1
+        except (tk.TclError, KeyError, AttributeError):
+            pass
+
+    def _prepare_backdrop(self):
+        """Use the ready blurred frames, or make them now as a fallback."""
+        geom = self._backdrop_geom_key()
+        cache = self._backdrop_cache
+        if cache and cache.get("geom") == geom and cache.get("frames"):
+            self._backdrop_frames = cache["frames"]
+            self._backdrop_shown_idx = -1
+            return
+        frames = []
+        w, h = geom[0], geom[1]
+        try:
+            crop = self._grab_window_image(w, h)
+            if crop is not None:
+                for data in self._encode_backdrop_frames(crop, w, h):
+                    frames.append(tk.PhotoImage(data=data))
         except Exception:
             frames = []
         self._backdrop_frames = frames
+        self._backdrop_shown_idx = -1
+        if frames:
+            self._backdrop_cache = {"geom": geom, "frames": frames}
 
-    def _set_backdrop_frame(self, step, steps):
+    def _set_backdrop_frame(self, progress):
         frames = self._backdrop_frames
         if not frames:
             return
-        idx = int(round(step * (len(frames) - 1) / max(1, steps - 1)))
-        idx = max(0, min(len(frames) - 1, idx))
+        progress = max(0.0, min(1.0, progress))
+        idx = int(round(progress * (len(frames) - 1)))
+        if idx == self._backdrop_shown_idx:
+            return
+        self._backdrop_shown_idx = idx
         try:
             self._settings_backdrop.itemconfigure(
                 self._settings_backdrop_id, image=frames[idx])
@@ -1785,23 +1926,39 @@ class BuilderApp:
         except Exception:
             pass
         # Capture the clear window before the overlay covers it.
+        if self._backdrop_warm_id is not None:
+            try:
+                self.root.after_cancel(self._backdrop_warm_id)
+            except tk.TclError:
+                pass
+            self._backdrop_warm_id = None
         self.root.update_idletasks()
         self._prepare_backdrop()
         ov = self._settings_overlay
         ov.place(x=0, y=0, relwidth=1, relheight=1)
         ov.lift()
-        self.root.update_idletasks()
-        self._set_backdrop_frame(0, 1)
-        self._place_settings_card(24)
+        self._set_backdrop_frame(0.0)
+        self._place_settings_card(self.SLIDE_PX)
+        # draw the first frame before the animation starts
+        try:
+            self.root.update()
+        except tk.TclError:
+            self.root.update_idletasks()
         try:
             self.root.bind("<Escape>", lambda _e: self._close_settings())
         except tk.TclError:
             pass
-        self._animate_settings(0, 14, opening=True, done=None)
+        self._animate_settings(True, done=None)
         if required:
             self.root.wait_variable(self._settings_done_var)
 
-    def _animate_settings(self, i, total, opening, done):
+    OPEN_MS = 340
+    CLOSE_MS = 250
+    SLIDE_PX = 34
+    FRAME_MS = 16
+
+    def _animate_settings(self, opening, done=None, start=None):
+        """Time-based animation so the speed stays smooth on slow frames."""
         card = self._settings_card
         if card is None:
             if done:
@@ -1816,30 +1973,41 @@ class BuilderApp:
             if done:
                 done()
             return
-        t = min(1.0, (i + 1) / total)
+        if opening and (not self._settings_open or self._settings_closing):
+            return
+        if not opening and not self._settings_closing:
+            return
+        if start is None:
+            start = time.perf_counter()
+        duration = (self.OPEN_MS if opening else self.CLOSE_MS) / 1000.0
+        elapsed = time.perf_counter() - start
+        t = max(0.0, min(1.0, elapsed / duration))
         if opening:
             e = 1 - (1 - t) ** 3           # ease-out cubic
-            self._place_settings_card(int(round(24 * (1 - e))))
-            self._set_backdrop_frame(i, total)
-            if i + 1 < total:
-                self.root.after(16, lambda: self._animate_settings(
-                    i + 1, total, True, done))
+            self._place_settings_card(int(round(self.SLIDE_PX * (1 - e))))
+            self._set_backdrop_frame(e)
         else:
-            e = t * t                       # ease-in quad
-            self._place_settings_card(int(round(20 * e)))
-            self._set_backdrop_frame(total - 1 - i, total)
-            if i + 1 < total:
-                self.root.after(14, lambda: self._animate_settings(
-                    i + 1, total, False, done))
-            elif done:
-                done()
+            e = t * t * (3 - 2 * t)        # ease-in-out smoothstep
+            self._place_settings_card(int(round(self.SLIDE_PX * 0.6 * e)))
+            self._set_backdrop_frame(1.0 - e)
+        if t < 1.0:
+            # aim at the next 16 ms slot so frames stay even
+            frame_s = self.FRAME_MS / 1000.0
+            next_at = start + (int(elapsed / frame_s) + 1) * frame_s
+            delay = max(1, int(round((next_at - time.perf_counter()) * 1000)))
+            try:
+                self.root.after(delay, lambda: self._animate_settings(
+                    opening, done, start))
+            except tk.TclError:
+                pass
+        elif not opening and done:
+            done()
 
     def _close_settings(self):
         if not self._settings_open or self._settings_closing:
             return
         self._settings_closing = True
-        self._animate_settings(0, 10, opening=False,
-                               done=self._finish_close_settings)
+        self._animate_settings(False, done=self._finish_close_settings)
 
     def _finish_close_settings(self):
         try:
@@ -1858,6 +2026,7 @@ class BuilderApp:
             except tk.TclError:
                 pass
             self._settings_done_var = None
+        self._schedule_backdrop_warm(500)
 
     def _rebuild_ui(self):
         geom_state = {

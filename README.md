@@ -176,9 +176,11 @@ This section gives the facts you need to change the app without guessing.
   show a clear message.
 - **Settings:** class `Settings` in `app.py`; keys are listed in the table above.
 - **Settings pop-up:** `_build_settings_view()`, `_open_settings()`, `_close_settings()`,
-  `_animate_settings()`, `_prepare_backdrop()`, `_bind_wheel()`. The backdrop is a blurred screenshot
-  of the window made with Pillow (`ImageGrab` + `GaussianBlur`); the card is a `Frame` placed
-  centered over it. Header and footer are fixed; the body is a `Canvas` with a `Frame` window and
+  `_animate_settings()`, `_prepare_backdrop()`, `_warm_settings_view()`, `_bind_wheel()`. The
+  backdrop is a blurred screenshot of the window made with Pillow (`ImageGrab` + `GaussianBlur`). It
+  is prepared in the background while the app is idle and the Settings view is drawn off-screen
+  first, so the first open is instant. The slide animation is time-based and aims at 16 ms frames.
+  The card is a `Frame` placed centered over the blurred backdrop. Header and footer are fixed; the body is a `Canvas` with a `Frame` window and
   mouse-wheel scrolling. Clicking the blurred area, pressing Esc, the back button, or Cancel closes it.
 - **Custom title bar:** `_build_title_bar()`, `_build_resize_grips()`, `_toggle_maximize()`,
   `_minimize()`, `_apply_taskbar_style()` (Windows: `overrideredirect` window plus
