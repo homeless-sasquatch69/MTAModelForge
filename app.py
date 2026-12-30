@@ -22,7 +22,7 @@ import dff_view
 import models_data as md
 
 APP_TITLE = "Model Mod Builder"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 SETTINGS_FILE = "settings.json"
 
 # Theme
