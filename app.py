@@ -714,6 +714,8 @@ class BuilderApp:
         self._settings_anim_target = 0
         self._settings_on_done = None
         self._settings_overlay = None
+        self._settings_card = None
+        self._settings_size = (600, 680)
         self._settings_done_var = None
 
         root.title(APP_TITLE)
@@ -1190,24 +1192,32 @@ class BuilderApp:
             return
         ov = tk.Frame(self.root, bg=BG)
         self._settings_overlay = ov
+        ov.bind("<Button-1>", lambda e: self._close_settings() if e.widget is ov else None)
+
+        # Centered pop-up card
+        card = tk.Frame(ov, bg=PANEL, highlightthickness=1,
+                        highlightbackground=BORDER)
+        self._settings_card = card
+        card.place(relx=0.5, rely=0.5, anchor="center", width=1, height=1)
+        card.bind("<Button-1>", lambda e: "break")
 
         # Header
-        head = tk.Frame(ov, bg=BG)
-        head.pack(fill="x", padx=28, pady=(20, 10))
+        head = tk.Frame(card, bg=PANEL)
+        head.pack(fill="x", padx=20, pady=(16, 8))
         back_btn = self._btn(head, "", self._close_settings, kind="ghost",
                              padx=10, pady=6, image=self._icon("back"))
         back_btn.pack(side="left")
         self._tooltip(back_btn, "Back")
-        tk.Label(head, text="Settings", bg=BG, fg=TEXT,
-                 font=(FONT_BOLD, 20)).pack(side="left", padx=(12, 0))
+        tk.Label(head, text="Settings", bg=PANEL, fg=TEXT,
+                 font=(FONT_BOLD, 18)).pack(side="left", padx=(12, 0))
         tk.Label(head, text="Saved once. Used for every mod you build.",
-                 bg=BG, fg=DIM, font=(FONT, 10)).pack(side="left", padx=(14, 0),
-                                                       pady=(6, 0))
+                 bg=PANEL, fg=DIM, font=(FONT, 9)).pack(side="left", padx=(14, 0),
+                                                       pady=(4, 0))
 
         # Scrollable body
-        wrap = tk.Frame(ov, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=28, pady=(0, 20))
-        canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
+        wrap = tk.Frame(card, bg=PANEL)
+        wrap.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        canvas = tk.Canvas(wrap, bg=PANEL, highlightthickness=0, bd=0)
         canvas.pack(side="left", fill="both", expand=True)
         sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
         sb.pack(side="right", fill="y")
@@ -1256,28 +1266,7 @@ class BuilderApp:
                        activeforeground=TEXT, highlightthickness=0, bd=0,
                        font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(4, 0))
 
-        # ---- Updates section ----
-        self._settings_section(body, "UPDATES")
-        card2, b2 = self._card(body, "GITHUB UPDATES", "optional")
-        card2.pack(fill="x", pady=(0, 16))
-        tk.Label(b2, text="GitHub repo (owner/name)", bg=PANEL, fg=TEXT,
-                 font=(FONT, 10)).pack(anchor="w")
-        e3 = flat_entry(b2, self.s_repo, width=40)
-        e3.pack(fill="x", pady=(4, 8))
-        tk.Checkbutton(b2, text="Check for updates when the app starts",
-                       variable=self.s_auto, bg=PANEL, fg=TEXT,
-                       selectcolor=FIELD, activebackground=PANEL,
-                       activeforeground=TEXT, highlightthickness=0, bd=0,
-                       font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(0, 10))
-        upd = tk.Frame(b2, bg=PANEL)
-        upd.pack(fill="x")
-        self._btn(upd, "Check for updates", self._check_for_updates,
-                  kind="outline", padx=12, pady=6, font=(FONT, 9),
-                  image=self._icon("download"), compound="left").pack(side="left")
-        self._btn(upd, "Update patches", self._open_update_patches,
-                  kind="outline", padx=12, pady=6, font=(FONT, 9),
-                  image=self._icon("patches"), compound="left").pack(
-            side="left", padx=(8, 0))
+        # (Update check hidden; update patches viewer kept below.)
 
         # ---- Appearance section ----
         self._settings_section(body, "APPEARANCE")
@@ -1288,17 +1277,22 @@ class BuilderApp:
         grid = tk.Frame(b3, bg=PANEL)
         grid.pack(fill="x")
         current = self.settings.get("accent") or ACCENT
+        size = 40
         for idx, (name, hexc) in enumerate(ACCENT_PRESETS):
             r, c = divmod(idx, 5)
-            btn = tk.Button(grid, text="", bg=hexc, width=4, height=2,
-                            relief="flat", bd=0, cursor="hand2",
-                            highlightthickness=2,
-                            highlightbackground=("#ffffff" if hexc.lower() == str(current).lower() else BORDER),
-                            highlightcolor=hexc,
-                            command=lambda h=hexc: self._apply_accent_preset(h))
-            btn.grid(row=r, column=c, padx=4, pady=4, sticky="nsew")
+            cell = tk.Frame(grid, bg=PANEL, width=size + 8, height=size + 8)
+            cell.grid(row=r, column=c, padx=4, pady=4)
+            cell.pack_propagate(False)
+            cv = tk.Canvas(cell, width=size, height=size, bg=PANEL,
+                           highlightthickness=0, bd=0, cursor="hand2")
+            cv.pack()
+            selected = hexc.lower() == str(current).lower()
+            outer_color = "#ffffff" if selected else BORDER
+            cv.create_oval(1, 1, size - 1, size - 1, fill=outer_color, outline="")
+            cv.create_oval(5, 5, size - 5, size - 5, fill=hexc, outline="")
+            cv.bind("<Button-1>", lambda _e, h=hexc: self._apply_accent_preset(h))
             grid.columnconfigure(c, weight=1)
-            self._tooltip(btn, name)
+            self._tooltip(cv, name)
 
         # ---- Update patches viewer ----
         self._settings_section(body, "UPDATE PATCHES")
@@ -1324,14 +1318,16 @@ class BuilderApp:
             pass
 
         # Footer buttons
-        foot = tk.Frame(ov, bg=BG)
-        foot.pack(fill="x", padx=28, pady=(0, 20))
+        foot = tk.Frame(card, bg=PANEL)
+        foot.pack(fill="x", padx=20, pady=(8, 12))
         self._btn(foot, "Save", self._save_settings, kind="success",
                   padx=20, pady=8, image=self._icon("save"),
                   compound="left").pack(side="right")
         self._btn(foot, "Cancel", self._close_settings, kind="ghost",
                   padx=14, pady=8, image=self._icon("close"),
                   compound="left").pack(side="right", padx=(0, 8))
+        tk.Label(foot, text="This whole app was made by an AI.",
+                 bg=PANEL, fg="#5f7184", font=(FONT, 8)).pack(side="left")
 
     def _settings_section(self, parent, title):
         tk.Label(parent, text=title, bg=BG, fg=ACCENT,
@@ -1376,18 +1372,17 @@ class BuilderApp:
         if required:
             self._settings_done_var = tk.BooleanVar(value=False)
         self._settings_open = True
-        w = max(self.root.winfo_width(), 1080)
-        self._settings_overlay.place(x=w, y=0, relwidth=1, relheight=1)
+        self._settings_overlay.place(x=0, y=0, relwidth=1, relheight=1)
         self._settings_overlay.lift()
-        self._slide_settings_to(0)
+        self._settings_overlay.update_idletasks()
+        self._pop_settings_in()
         if required:
             self.root.wait_variable(self._settings_done_var)
 
     def _close_settings(self):
         if not self._settings_open:
             return
-        w = max(self.root.winfo_width(), 1080)
-        self._slide_settings_to(w, on_done=self._finish_close_settings)
+        self._pop_settings_out(self._finish_close_settings)
 
     def _finish_close_settings(self):
         try:
@@ -1402,29 +1397,45 @@ class BuilderApp:
                 pass
             self._settings_done_var = None
 
-    def _slide_settings_to(self, target, on_done=None):
-        self._settings_anim_target = target
-        self._settings_on_done = on_done
-        self._do_slide_settings()
+    def _pop_settings_in(self):
+        card = self._settings_card
+        if card is None:
+            return
+        tw, th = self._settings_size
+        steps = 12
 
-    def _do_slide_settings(self):
-        if self._settings_overlay is None or not self._settings_overlay.winfo_exists():
+        def step(i):
+            if card is None or not card.winfo_exists():
+                return
+            t = (i + 1) / steps
+            e = 1 - (1 - t) ** 3
+            card.place_configure(width=max(1, int(tw * e)),
+                                height=max(1, int(th * e)))
+            if i < steps - 1:
+                self.root.after(16, lambda: step(i + 1))
+
+        step(0)
+
+    def _pop_settings_out(self, on_done):
+        card = self._settings_card
+        if card is None:
+            on_done()
             return
-        x = self._settings_overlay.winfo_x()
-        target = self._settings_anim_target
-        if x == target:
-            if self._settings_on_done:
-                cb = self._settings_on_done
-                self._settings_on_done = None
-                cb()
-            return
-        if x < target:
-            step = min(80, target - x)
-        else:
-            step = max(-80, target - x)
-        nx = x + step
-        self._settings_overlay.place(x=nx, y=0, relwidth=1, relheight=1)
-        self.root.after(16, self._do_slide_settings)
+        tw, th = self._settings_size
+        steps = 8
+
+        def step(i):
+            if card is None or not card.winfo_exists():
+                on_done()
+                return
+            t = 1 - (i + 1) / steps
+            e = t * t
+            card.place_configure(width=max(1, int(tw * e)),
+                                height=max(1, int(th * e)))
+            if i < steps - 1:
+                self.root.after(12, lambda: step(i + 1))
+            else:
+                on_done()
 
     def _rebuild_ui(self):
         # preserve state

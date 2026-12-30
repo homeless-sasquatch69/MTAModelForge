@@ -1,22 +1,12 @@
 # Model Mod Builder
 
-Repo: https://github.com/homeless-sasquatch69/VehicleModBuilder
+> Turn a TXD texture file and a DFF model file into a ready MTA (Multi Theft Auto) resource.
+> Works for vehicles, peds, weapons and any custom model ID.
 
-Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash).
-
-## Credits
-
-UI icons are from [Tabler Icons](https://tabler.io/icons) (MIT License). Thanks to the Tabler project for the free icons.
-
-## Screenshots
-
-![Screenshot 1](screenshots/screenshot-1.png)
-
-![Screenshot 2](screenshots/screenshot-2.png)
-
-Turn a TXD texture file and a DFF model file into a ready MTA resource.
-
-Works for vehicles, peds, weapons and any custom model ID.
+- Repo: https://github.com/homeless-sasquatch69/VehicleModBuilder
+- Type: desktop app (Python / tkinter)
+- Version: 1.0.2
+- License: see LICENSE.txt
 
 ## What it does
 
@@ -53,6 +43,20 @@ Build the installer:
 
 The installer is `dist/ModelModBuilder-Setup-1.0.1.exe`.
 
+## Credits
+
+UI icons are from [Tabler Icons](https://tabler.io/icons) (MIT License). Thanks to the Tabler project for the free icons.
+
+Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash).
+
+Note: this whole app was made by an AI.
+
+## Screenshots
+
+![Screenshot 1](screenshots/screenshot-1.png)
+
+![Screenshot 2](screenshots/screenshot-2.png)
+
 ## Updates
 
 The app can check for updates on GitHub Releases.
@@ -72,3 +76,11 @@ Users click "Check updates" (or enable "check on start") to get the new version.
 - `installer.iss` - Inno Setup installer script
 - `version_info.txt` - exe version info
 - `LICENSE.txt` - license shown in installer
+
+## For AI assistants
+
+This repository is a desktop tool that builds MTA model resources from TXD+DFF files.
+Entry point: `app.py` (`main()`). Core renderer: `dff_view.py` (`render_png`, `parse_dff`).
+Settings are stored in `settings.json` (see `Settings` class in `app.py`).
+Icons live in `icons/` (Tabler Icons, MIT). Bundled via `ModelModBuilder.spec`.
+The app version is `APP_VERSION` in `app.py`.
