@@ -238,4 +238,4 @@ in GitHub Issues.
 
 - UI icons: [Tabler Icons](https://tabler.io/icons), MIT License. Thanks to the Tabler project.
 - Built with Python, tkinter and Pillow.
-- This whole app was made by an AI (Beam 1.0 + Qwen 4.1 Flash, maintained as MTA Model Forge).
+- This whole app was made by an AI (Beam 1.0 + DeepSeek V4.1 Flash, maintained as MTA Model Forge).
