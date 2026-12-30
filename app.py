@@ -589,8 +589,8 @@ class BuilderApp:
         list_wrap = tk.Frame(b2, bg=BORDER)
         list_wrap.pack(fill="both", expand=True)
         self.model_list = tk.Listbox(
-            list_wrap, bg=FIELD, fg=TEXT, selectbackground="#123a55",
-            selectforeground="#e0f2fe", activestyle="none",
+            list_wrap, bg=FIELD, fg=TEXT, selectbackground=ACCENT,
+            selectforeground="#ffffff", activestyle="none",
             highlightthickness=0, bd=0, font=(FONT, 10),
             exportselection=False, height=7,
         )
@@ -629,8 +629,8 @@ class BuilderApp:
 
         pv_wrap = tk.Frame(b4, bg=BORDER)
         pv_wrap.pack(fill="both", expand=True)
-        self.preview_canvas = tk.Canvas(pv_wrap, bg="#0b1017", highlightthickness=0,
-                                        bd=0, height=260)
+        self.preview_canvas = tk.Canvas(pv_wrap, bg=FIELD, highlightthickness=0,
+                                        bd=0, height=280)
         self.preview_canvas.pack(fill="both", expand=True, padx=1, pady=1)
         self.preview_canvas.bind("<Configure>", lambda _e: self._draw_placeholder())
 
@@ -647,7 +647,7 @@ class BuilderApp:
 
         # ---- Footer ----
         foot = tk.Frame(self.root, bg=BG)
-        foot.grid(row=2, column=0, sticky="ew", padx=24, pady=(14, 18))
+        foot.grid(row=2, column=0, sticky="ew", padx=28, pady=(16, 20))
         foot.columnconfigure(0, weight=1)
 
         self.save_btn = self._btn(foot, "SAVE RESOURCE", self._on_save,
@@ -694,10 +694,10 @@ class BuilderApp:
             sub = "Choose a DFF file, then open the preview."
         if w < 30 or h < 30:
             w, h = 340, 260
-        c.create_text(w / 2, h / 2 - 12, text=title, fill="#7d8fa3",
-                      font=(FONT_BOLD, 11), width=max(120, w - 60), justify="center")
-        c.create_text(w / 2, h / 2 + 14, text=sub, fill="#4f6073",
-                      font=(FONT, 9), width=max(120, w - 60), justify="center")
+        c.create_text(w / 2, h / 2 - 12, text=title, fill=DIM,
+                      font=(FONT_BOLD, 12), width=max(120, w - 60), justify="center")
+        c.create_text(w / 2, h / 2 + 16, text=sub, fill="#5f7184",
+                      font=(FONT, 10), width=max(120, w - 60), justify="center")
 
     # ---------------- model picker ----------------
     def _on_type_change(self):
