@@ -25,6 +25,27 @@ APP_TITLE = "Model Mod Builder"
 APP_VERSION = "1.0.2"
 SETTINGS_FILE = "settings.json"
 
+# Update patches (changelog) shown in Settings -> Update patches
+CHANGELOG = [
+    ("1.0.2", "Current version",
+     "- Added MTA-style vehicle color support to the 3D preview.\n"
+     "- Color panel with up to 4 color slots; unused slots are grayed out.\n"
+     "- Hex color input, color picker, darken/contrast slider, palette.\n"
+     "- Icons across the UI; settings button is now an icon.\n"
+     "- Update check and credits moved into Settings.\n"
+     "- Update patches viewer shows this and past updates.\n"
+     "- 3D preview window stays on top of the app."),
+    ("1.0.1", "Previous update",
+     "- Refreshed the UI: modern theme, cards, buttons and layout.\n"
+     "- Improved model list selection and preview canvas spacing."),
+    ("1.0.0", "First release",
+     "- First release of Model Mod Builder.\n"
+     "- Turn a TXD and a DFF into a ready MTA resource.\n"
+     "- 3D preview of the DFF on demand.\n"
+     "- Settings for author name and output folder.\n"
+     "- GitHub update check with installer download."),
+]
+
 # Theme
 BG = "#070a10"
 PANEL = "#0f1520"
@@ -264,6 +285,10 @@ class PreviewWindow:
         win.geometry("960x780")
         win.minsize(640, 520)
         win.transient(app.root)
+        try:
+            win.attributes("-topmost", True)
+        except tk.TclError:
+            pass
 
         head = tk.Frame(win, bg=BG)
         head.pack(fill="x", padx=22, pady=(16, 10))
@@ -297,9 +322,9 @@ class PreviewWindow:
         self.info = tk.Label(bar, text="", bg=BG, fg=DIM, font=(FONT, 9),
                              justify="left", anchor="w")
         self.info.pack(side="left", fill="x", expand=True)
-        self.app._btn(bar, "Reset view", self._reset_view, kind="ghost",
+        self.app._btn(bar, "↺ Reset view", self._reset_view, kind="ghost",
                       padx=14, pady=6, font=(FONT, 9)).pack(side="right")
-        self.app._btn(bar, "Close", win.destroy, kind="outline",
+        self.app._btn(bar, "✕ Close", win.destroy, kind="outline",
                       padx=14, pady=6, font=(FONT, 9)).pack(side="right", padx=(0, 8))
 
         win.update_idletasks()
@@ -369,11 +394,11 @@ class PreviewWindow:
         box.pack(side="left", padx=(8, 12))
         box.bind("<<ComboboxSelected>>", lambda _e: self._on_slots_change())
 
-        palette_btn = self.app._btn(slots_row, "Palette", self._open_palette,
+        palette_btn = self.app._btn(slots_row, "🎨 Palette", self._open_palette,
                                     kind="outline", padx=10, pady=3,
                                     font=(FONT, 8))
         palette_btn.pack(side="right")
-        self.app._btn(slots_row, "Reset colors", self._reset_colors,
+        self.app._btn(slots_row, "↺ Reset colors", self._reset_colors,
                       kind="ghost", padx=10, pady=3, font=(FONT, 8)).pack(side="right", padx=(0, 6))
 
         self.slots_frame = tk.Frame(panel, bg=PANEL)
@@ -490,7 +515,7 @@ class PreviewWindow:
                           cursor="hand2",
                           command=lambda cc=col: self._apply_palette(cc, win))
             b.grid(row=r, column=c, padx=2, pady=2)
-        self.app._btn(win, "Close", win.destroy, kind="ghost", padx=12, pady=6,
+        self.app._btn(win, "✕ Close", win.destroy, kind="ghost", padx=12, pady=6,
                       font=(FONT, 9)).pack(pady=(0, 10))
 
     def _apply_palette(self, color, win):
@@ -638,6 +663,34 @@ class BuilderApp:
         if self.settings.get("check_updates_on_start"):
             self.root.after(3000, lambda: self._check_for_updates(silent=True))
 
+    def _tooltip(self, widget, text):
+        tip = {"win": None}
+
+        def show(_e):
+            if tip["win"] is not None:
+                return
+            x = widget.winfo_rootx() + 10
+            y = widget.winfo_rooty() + widget.winfo_height() + 4
+            t = tk.Toplevel(widget)
+            t.wm_overrideredirect(True)
+            t.wm_geometry(f"+{x}+{y}")
+            lbl = tk.Label(t, text=text, bg="#1f2937", fg=TEXT, font=(FONT, 9),
+                           padx=6, pady=3, relief="flat", bd=0)
+            lbl.pack()
+            tip["win"] = t
+
+        def hide(_e):
+            t = tip["win"]
+            if t is not None:
+                try:
+                    t.destroy()
+                except tk.TclError:
+                    pass
+                tip["win"] = None
+
+        widget.bind("<Enter>", show)
+        widget.bind("<Leave>", hide)
+
     # ---------------- style (ttk widgets only) ----------------
     def _make_style(self):
         style = ttk.Style(self.root)
@@ -731,10 +784,10 @@ class BuilderApp:
 
         tk.Label(head, text="v" + APP_VERSION, bg=BG, fg=DIM,
                  font=(FONT, 10)).pack(side="right", padx=(0, 12), pady=(6, 0))
-        self._btn(head, "Check updates", self._check_for_updates, kind="ghost",
-                  padx=16, pady=8).pack(side="right", padx=(0, 8))
-        self._btn(head, "Settings", self._open_settings, kind="ghost",
-                  padx=20, pady=8).pack(side="right")
+        settings_btn = self._btn(head, "⚙", self._open_settings, kind="ghost",
+                  padx=12, pady=6, font=(FONT_BOLD, 15))
+        settings_btn.pack(side="right")
+        self._tooltip(settings_btn, "Settings")
 
         # ---- Body ----
         body = tk.Frame(self.root, bg=BG)
@@ -844,7 +897,7 @@ class BuilderApp:
         self.preview_canvas.pack(fill="both", expand=True, padx=1, pady=1)
         self.preview_canvas.bind("<Configure>", lambda _e: self._draw_placeholder())
 
-        self.preview_btn = self._btn(b4, "VIEW 3D PREVIEW", self._open_preview,
+        self.preview_btn = self._btn(b4, "👁 VIEW 3D PREVIEW", self._open_preview,
                                      kind="primary", font=(FONT_BOLD, 11),
                                      pady=11)
         self.preview_btn.pack(fill="x", pady=(12, 8))
@@ -860,7 +913,7 @@ class BuilderApp:
         foot.grid(row=2, column=0, sticky="ew", padx=28, pady=(16, 20))
         foot.columnconfigure(0, weight=1)
 
-        self.save_btn = self._btn(foot, "SAVE RESOURCE", self._on_save,
+        self.save_btn = self._btn(foot, "💾 SAVE RESOURCE", self._on_save,
                                   kind="success", font=(FONT_BOLD, 11),
                                   padx=30, pady=11)
         self.save_btn.grid(row=0, column=1, sticky="e", padx=(16, 0))
@@ -872,9 +925,6 @@ class BuilderApp:
                                      fg=DIM, font=(FONT, 9), justify="left",
                                      anchor="w", wraplength=780)
         self.status_label.grid(row=0, column=0, sticky="w")
-        tk.Label(foot, text="Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash)", bg=BG,
-                 fg="#5f7184", font=(FONT, 8)).grid(row=0, column=2, sticky="e",
-                 padx=(16, 0))
 
     def _file_row(self, panel, badge, name_var, size_var, command):
         row = tk.Frame(panel, bg=PANEL)
@@ -888,7 +938,7 @@ class BuilderApp:
                  anchor="w").pack(fill="x")
         tk.Label(txt, textvariable=size_var, bg=PANEL, fg=DIM, font=(FONT, 9),
                  anchor="w").pack(fill="x")
-        self._btn(row, "Browse", command, kind="outline", padx=16, pady=6,
+        self._btn(row, "📂 Browse", command, kind="outline", padx=16, pady=6,
                   font=(FONT, 9)).pack(side="right")
 
     def _draw_placeholder(self):
@@ -1062,7 +1112,7 @@ class BuilderApp:
     # ---------------- settings ----------------
     def _open_settings(self, required=False):
         win = tk.Toplevel(self.root)
-        win.title("Settings")
+        win.title("⚙ Settings")
         win.configure(bg=BG)
         win.resizable(False, False)
         win.transient(self.root)
@@ -1074,7 +1124,7 @@ class BuilderApp:
         panel.pack(fill="both", expand=True, padx=1, pady=1)
         tk.Frame(panel, bg=ACCENT, height=2).pack(fill="x")
 
-        tk.Label(panel, text="Settings", bg=PANEL, fg=TEXT,
+        tk.Label(panel, text="⚙  Settings", bg=PANEL, fg=TEXT,
                  font=(FONT_BOLD, 15)).grid(row=0, column=0, columnspan=3,
                                             sticky="w", padx=20, pady=(18, 2))
         tk.Label(panel, text="Saved once. Used for every mod you build.",
@@ -1101,44 +1151,52 @@ class BuilderApp:
             if d:
                 out_var.set(d)
 
-        self._btn(panel, "Browse", pick_out, kind="outline", padx=10, pady=5,
+        self._btn(panel, "📂 Browse", pick_out, kind="outline", padx=10, pady=5,
                   font=(FONT, 9)).grid(row=3, column=2, sticky="e", padx=(8, 20))
-
-        tk.Label(panel, text="Saved mods go into this folder (the app asks for the resource name).",
-                 bg=PANEL, fg="#5f7184", font=(FONT, 8)).grid(
-            row=4, column=1, columnspan=2, sticky="w", pady=(0, 8))
 
         open_var = tk.BooleanVar(value=bool(self.settings.get("open_after_save")))
         tk.Checkbutton(panel, text="Ask to open the folder after save", variable=open_var,
                        bg=PANEL, fg=TEXT, selectcolor=FIELD, activebackground=PANEL,
                        activeforeground=TEXT, highlightthickness=0, bd=0,
                        font=(FONT, 10), cursor="hand2").grid(
-            row=5, column=0, columnspan=3, sticky="w", padx=18, pady=(6, 4))
+            row=4, column=0, columnspan=3, sticky="w", padx=18, pady=(6, 4))
 
         # ---- Updates ----
-        tk.Label(panel, text="UPDATES", bg=PANEL, fg=ACCENT,
-                 font=(FONT_BOLD, 9)).grid(row=6, column=0, columnspan=3,
+        tk.Label(panel, text="🔄  UPDATES", bg=PANEL, fg=ACCENT,
+                 font=(FONT_BOLD, 9)).grid(row=5, column=0, columnspan=3,
                                            sticky="w", padx=20, pady=(12, 4))
         tk.Label(panel, text="GitHub repo (owner/name)", bg=PANEL, fg=TEXT,
-                 font=(FONT, 10)).grid(row=7, column=0, sticky="w",
+                 font=(FONT, 10)).grid(row=6, column=0, sticky="w",
                                        padx=(20, 10), pady=6)
         repo_var = tk.StringVar(value=self.settings.get("update_repo"))
         e3 = flat_entry(panel, repo_var, width=36)
-        e3.grid(row=7, column=1, columnspan=2, sticky="ew", padx=(0, 20), pady=6)
-        tk.Label(panel, text="Leave empty to turn off update checks. Example: yourname/ModelModBuilder",
-                 bg=PANEL, fg="#5f7184", font=(FONT, 8)).grid(
-            row=8, column=1, columnspan=2, sticky="w", pady=(0, 4))
+        e3.grid(row=6, column=1, columnspan=2, sticky="ew", padx=(0, 20), pady=6)
         auto_var = tk.BooleanVar(value=bool(self.settings.get("check_updates_on_start")))
         tk.Checkbutton(panel, text="Check for updates when the app starts", variable=auto_var,
                        bg=PANEL, fg=TEXT, selectcolor=FIELD, activebackground=PANEL,
                        activeforeground=TEXT, highlightthickness=0, bd=0,
                        font=(FONT, 10), cursor="hand2").grid(
-            row=9, column=0, columnspan=3, sticky="w", padx=18, pady=(4, 4))
+            row=7, column=0, columnspan=3, sticky="w", padx=18, pady=(4, 4))
+
+        upd_btns = tk.Frame(panel, bg=PANEL)
+        upd_btns.grid(row=8, column=0, columnspan=3, sticky="w", padx=18, pady=(4, 8))
+        self._btn(upd_btns, "🔄 Check for updates", self._check_for_updates,
+                  kind="outline", padx=12, pady=5, font=(FONT, 9)).pack(side="left")
+        self._btn(upd_btns, "📋 Update patches", self._open_update_patches,
+                  kind="outline", padx=12, pady=5, font=(FONT, 9)).pack(side="left", padx=(8, 0))
+
+        # ---- About ----
+        tk.Label(panel, text="🤖  ABOUT", bg=PANEL, fg=ACCENT,
+                 font=(FONT_BOLD, 9)).grid(row=9, column=0, columnspan=3,
+                                           sticky="w", padx=20, pady=(12, 4))
+        tk.Label(panel, text="Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash)",
+                 bg=PANEL, fg=DIM, font=(FONT, 9)).grid(
+            row=10, column=0, columnspan=3, sticky="w", padx=20, pady=(0, 4))
 
         if required:
             tk.Label(panel, text="Write your author name to continue. It is saved once.",
                      bg=PANEL, fg=RED, font=(FONT, 9)).grid(
-                row=10, column=0, columnspan=3, sticky="w", padx=22, pady=(2, 0))
+                row=11, column=0, columnspan=3, sticky="w", padx=22, pady=(2, 0))
 
         def save_close():
             self.settings.set("author", author_var.get().strip())
@@ -1151,9 +1209,9 @@ class BuilderApp:
             win.destroy()
 
         btns = tk.Frame(panel, bg=PANEL)
-        btns.grid(row=11, column=0, columnspan=3, sticky="e", padx=20, pady=(14, 18))
-        self._btn(btns, "Save", save_close, kind="success", padx=20, pady=6).pack(side="right")
-        self._btn(btns, "Cancel", win.destroy, kind="ghost", padx=14, pady=6).pack(
+        btns.grid(row=12, column=0, columnspan=3, sticky="e", padx=20, pady=(14, 18))
+        self._btn(btns, "💾 Save", save_close, kind="success", padx=20, pady=6).pack(side="right")
+        self._btn(btns, "✕ Cancel", win.destroy, kind="ghost", padx=14, pady=6).pack(
             side="right", padx=(0, 8))
 
         panel.columnconfigure(1, weight=1)
@@ -1163,6 +1221,56 @@ class BuilderApp:
         win.geometry(f"+{max(0, px)}+{max(0, py)}")
         e1.focus_set()
         self.root.wait_window(win)
+
+    # ---------------- update patches / changelog ----------------
+    def _open_update_patches(self):
+        win = tk.Toplevel(self.root)
+        win.title("📋 Update patches")
+        win.configure(bg=BG)
+        win.geometry("560x520")
+        win.minsize(420, 360)
+        win.transient(self.root)
+        win.grab_set()
+
+        outer = tk.Frame(win, bg=BORDER)
+        outer.pack(padx=16, pady=16, fill="both", expand=True)
+        panel = tk.Frame(outer, bg=PANEL)
+        panel.pack(fill="both", expand=True, padx=1, pady=1)
+        tk.Frame(panel, bg=ACCENT, height=2).pack(fill="x")
+
+        tk.Label(panel, text="📋  Update patches", bg=PANEL, fg=TEXT,
+                 font=(FONT_BOLD, 14)).pack(anchor="w", padx=18, pady=(14, 2))
+        tk.Label(panel, text="Current version: v" + APP_VERSION, bg=PANEL, fg=ACCENT,
+                 font=(FONT, 10)).pack(anchor="w", padx=18, pady=(0, 10))
+
+        wrap = tk.Frame(panel, bg=BORDER)
+        wrap.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        txt = tk.Text(wrap, bg=FIELD, fg=TEXT, font=(FONT, 10),
+                      relief="flat", bd=0, highlightthickness=0,
+                      wrap="word", padx=10, pady=10)
+        txt.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=txt.yview)
+        sb.pack(side="right", fill="y")
+        txt.configure(yscrollcommand=sb.set)
+        txt.configure(state="normal")
+        for ver, label, notes in CHANGELOG:
+            tag = "current" if ver == APP_VERSION else "past"
+            txt.insert("end", f"v{ver}  —  {label}\n", ("h",))
+            txt.insert("end", notes + "\n\n")
+        txt.insert("end", "", ())
+        txt.configure(state="disabled")
+        try:
+            txt.tag_configure("h", foreground=ACCENT, font=(FONT_BOLD, 11))
+        except tk.TclError:
+            pass
+
+        self._btn(panel, "✕ Close", win.destroy, kind="ghost", padx=14, pady=6,
+                  font=(FONT, 9)).pack(pady=(0, 12))
+
+        win.update_idletasks()
+        px = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
+        py = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
+        win.geometry(f"+{max(0, px)}+{max(0, py)}")
 
     # ---------------- updates ----------------
     def _check_for_updates(self, silent=False):
