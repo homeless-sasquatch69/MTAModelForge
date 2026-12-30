@@ -55,9 +55,17 @@ section lists the entry points.
 
 ![Settings bottom: changelog and AI note](screenshots/screenshot-3.png)
 
-Settings pop-up in motion: open, scroll down and up, close.
+### Features and scrolling
 
-![Settings pop-up animation](screenshots/settings-demo.gif)
+Search the model list, open Settings, scroll through every section and close it with Back.
+
+![Searching the model list and scrolling the Settings pop-up](screenshots/features-demo.gif)
+
+### Theme colors
+
+Pick an app color preset. The whole UI changes at once and the color is saved.
+
+![Changing the app accent color](screenshots/themes-demo.gif)
 
 ## Run the app
 
