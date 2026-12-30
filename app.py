@@ -26,17 +26,17 @@ APP_VERSION = "1.0.2"
 SETTINGS_FILE = "settings.json"
 
 # Theme
-BG = "#0a0e14"
-PANEL = "#111823"
-FIELD = "#0c121a"
-BORDER = "#1f2b3a"
-ACCENT = "#38bdf8"
-ACCENT_HOVER = "#7dd3fc"
-GREEN = "#22c55e"
-GREEN_HOVER = "#4ade80"
-TEXT = "#e8eef5"
-DIM = "#8a9aad"
-RED = "#f87171"
+BG = "#070a10"
+PANEL = "#0f1520"
+FIELD = "#0a0f18"
+BORDER = "#1c2636"
+ACCENT = "#3b82f6"
+ACCENT_HOVER = "#60a5fa"
+GREEN = "#10b981"
+GREEN_HOVER = "#34d399"
+TEXT = "#e5e7eb"
+DIM = "#94a3b8"
+RED = "#ef4444"
 
 FONT = "Segoe UI"
 FONT_BOLD = "Segoe UI Semibold"
@@ -435,16 +435,16 @@ class BuilderApp:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure("TCombobox", fieldbackground=FIELD, background="#16222f",
+        style.configure("TCombobox", fieldbackground=FIELD, background=PANEL,
                         foreground=TEXT, arrowcolor=ACCENT, bordercolor=BORDER,
-                        lightcolor=BORDER, darkcolor=BORDER, padding=4)
+                        lightcolor=BORDER, darkcolor=BORDER, padding=6)
         style.map("TCombobox", fieldbackground=[("readonly", FIELD)],
                   foreground=[("readonly", TEXT)],
                   selectbackground=[("readonly", FIELD)],
                   selectforeground=[("readonly", TEXT)])
-        style.configure("Vertical.TScrollbar", background="#1b2836",
+        style.configure("Vertical.TScrollbar", background=BORDER,
                         troughcolor=FIELD, bordercolor=FIELD,
-                        arrowcolor=DIM, lightcolor="#1b2836", darkcolor="#1b2836")
+                        arrowcolor=DIM, lightcolor=BORDER, darkcolor=BORDER)
         self.root.option_add("*TCombobox*Listbox.background", FIELD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", "#1d4ed8")
@@ -463,8 +463,9 @@ class BuilderApp:
             bg, fg, hover = "#182331", TEXT, "#22303f"
         opts = dict(text=text, command=command, bg=bg, fg=fg,
                     activebackground=hover, activeforeground=fg,
-                    relief="flat", bd=0, highlightthickness=0, cursor="hand2",
-                    font=(FONT_BOLD, 10), padx=14, pady=7)
+                    relief="flat", bd=0, highlightthickness=1,
+                    highlightbackground=BORDER, highlightcolor=ACCENT,
+                    cursor="hand2", font=(FONT_BOLD, 10), padx=16, pady=8)
         opts.update(kw)
         btn = tk.Button(parent, **opts)
 
@@ -484,15 +485,17 @@ class BuilderApp:
         outer = tk.Frame(parent, bg=BORDER)
         inner = tk.Frame(outer, bg=PANEL)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
+        accent = tk.Frame(inner, bg=ACCENT, height=2)
+        accent.pack(fill="x")
         head = tk.Frame(inner, bg=PANEL)
-        head.pack(fill="x", padx=16, pady=(12, 8))
-        tk.Label(head, text=title, bg=PANEL, fg=ACCENT,
-                 font=(FONT_BOLD, 9)).pack(side="left")
+        head.pack(fill="x", padx=18, pady=(12, 8))
+        tk.Label(head, text=title, bg=PANEL, fg=TEXT,
+                 font=(FONT_BOLD, 10)).pack(side="left")
         if hint:
-            tk.Label(head, text=hint, bg=PANEL, fg="#5f7184",
+            tk.Label(head, text=hint, bg=PANEL, fg=DIM,
                      font=(FONT, 9)).pack(side="right")
         body = tk.Frame(inner, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+        body.pack(fill="both", expand=True, padx=18, pady=(0, 16))
         return outer, body
 
     # ---------------- layout ----------------
@@ -502,42 +505,42 @@ class BuilderApp:
 
         # ---- Header ----
         head = tk.Frame(self.root, bg=BG)
-        head.grid(row=0, column=0, sticky="ew", padx=24, pady=(18, 14))
+        head.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 16))
 
-        logo = tk.Canvas(head, width=42, height=42, bg=BG, highlightthickness=0)
+        logo = tk.Canvas(head, width=46, height=46, bg=BG, highlightthickness=0)
         logo.pack(side="left")
-        round_rect(logo, 1, 1, 41, 41, 11, fill=ACCENT, outline="")
-        logo.create_text(21, 21, text="M", fill="#04121d", font=(FONT_BOLD, 17))
+        round_rect(logo, 1, 1, 45, 45, 12, fill=ACCENT, outline="")
+        logo.create_text(23, 23, text="M", fill="#04121d", font=(FONT_BOLD, 19))
 
         titles = tk.Frame(head, bg=BG)
-        titles.pack(side="left", padx=(12, 0))
+        titles.pack(side="left", padx=(14, 0))
         tk.Label(titles, text="Model Mod Builder", bg=BG, fg=TEXT,
-                 font=(FONT_BOLD, 18)).pack(anchor="w")
+                 font=(FONT_BOLD, 20)).pack(anchor="w")
         tk.Label(titles, text="Turn a TXD and DFF into a ready MTA resource",
-                 bg=BG, fg=DIM, font=(FONT, 10)).pack(anchor="w")
+                 bg=BG, fg=DIM, font=(FONT, 11)).pack(anchor="w")
 
-        tk.Label(head, text="v" + APP_VERSION, bg=BG, fg="#5f7184",
-                 font=(FONT, 9)).pack(side="right", padx=(0, 12), pady=(4, 0))
+        tk.Label(head, text="v" + APP_VERSION, bg=BG, fg=DIM,
+                 font=(FONT, 10)).pack(side="right", padx=(0, 12), pady=(6, 0))
         self._btn(head, "Check updates", self._check_for_updates, kind="ghost",
-                  padx=14, pady=8).pack(side="right", padx=(0, 8))
+                  padx=16, pady=8).pack(side="right", padx=(0, 8))
         self._btn(head, "Settings", self._open_settings, kind="ghost",
-                  padx=18, pady=8).pack(side="right")
+                  padx=20, pady=8).pack(side="right")
 
         # ---- Body ----
         body = tk.Frame(self.root, bg=BG)
-        body.grid(row=1, column=0, sticky="nsew", padx=24)
-        body.columnconfigure(0, weight=11, minsize=520)
-        body.columnconfigure(1, weight=8, minsize=360)
+        body.grid(row=1, column=0, sticky="nsew", padx=28)
+        body.columnconfigure(0, weight=11, minsize=560)
+        body.columnconfigure(1, weight=8, minsize=380)
         body.rowconfigure(0, weight=1)
 
         left = tk.Frame(body, bg=BG)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 20))
         left.columnconfigure(0, weight=1)
         left.rowconfigure(1, weight=1)
 
         # --- Panel 1: files ---
         c1, b1 = self._card(left, "MODEL FILES", "TXD texture + DFF model")
-        c1.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        c1.grid(row=0, column=0, sticky="ew", pady=(0, 16))
 
         self.txd_var = tk.StringVar()
         self.dff_var = tk.StringVar()
@@ -552,7 +555,7 @@ class BuilderApp:
 
         # --- Panel 2: target model ---
         c2, b2 = self._card(left, "MODEL TO REPLACE", "the game model this mod will replace")
-        c2.grid(row=1, column=0, sticky="nsew", pady=(0, 12))
+        c2.grid(row=1, column=0, sticky="nsew", pady=(0, 16))
 
         type_row = tk.Frame(b2, bg=PANEL)
         type_row.pack(fill="x", pady=(0, 8))
@@ -665,16 +668,17 @@ class BuilderApp:
 
     def _file_row(self, panel, badge, name_var, size_var, command):
         row = tk.Frame(panel, bg=PANEL)
-        row.pack(fill="x", pady=4)
-        tk.Label(row, text=badge, bg="#132435", fg=ACCENT, font=(FONT_BOLD, 8),
-                 width=5, pady=7).pack(side="left")
+        row.pack(fill="x", pady=6)
+        badge_lbl = tk.Label(row, text=badge, bg=ACCENT, fg="#04121d",
+                             font=(FONT_BOLD, 9), width=5, pady=8)
+        badge_lbl.pack(side="left")
         txt = tk.Frame(row, bg=PANEL)
-        txt.pack(side="left", fill="x", expand=True, padx=(12, 8))
-        tk.Label(txt, textvariable=name_var, bg=PANEL, fg=TEXT, font=(FONT, 10),
+        txt.pack(side="left", fill="x", expand=True, padx=(14, 10))
+        tk.Label(txt, textvariable=name_var, bg=PANEL, fg=TEXT, font=(FONT, 11),
                  anchor="w").pack(fill="x")
-        tk.Label(txt, textvariable=size_var, bg=PANEL, fg="#5f7184", font=(FONT, 8),
+        tk.Label(txt, textvariable=size_var, bg=PANEL, fg=DIM, font=(FONT, 9),
                  anchor="w").pack(fill="x")
-        self._btn(row, "Browse", command, kind="outline", padx=14, pady=6,
+        self._btn(row, "Browse", command, kind="outline", padx=16, pady=6,
                   font=(FONT, 9)).pack(side="right")
 
     def _draw_placeholder(self):
@@ -854,9 +858,10 @@ class BuilderApp:
         win.grab_set()
 
         outer = tk.Frame(win, bg=BORDER)
-        outer.pack(padx=18, pady=18, fill="both", expand=True)
+        outer.pack(padx=20, pady=20, fill="both", expand=True)
         panel = tk.Frame(outer, bg=PANEL)
         panel.pack(fill="both", expand=True, padx=1, pady=1)
+        tk.Frame(panel, bg=ACCENT, height=2).pack(fill="x")
 
         tk.Label(panel, text="Settings", bg=PANEL, fg=TEXT,
                  font=(FONT_BOLD, 15)).grid(row=0, column=0, columnspan=3,
