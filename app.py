@@ -186,6 +186,7 @@ class Settings:
         "open_after_save": True,
         "update_repo": "homeless-sasquatch69/VehicleModBuilder",
         "check_updates_on_start": False,
+        "accent": "#3b82f6",
     }
 
     def __init__(self, path=None):
@@ -243,6 +244,60 @@ def hex_to_rgb(h):
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
     except ValueError:
         return (96, 165, 250)
+
+
+# App color presets (accent color). The whole UI follows ACCENT.
+ACCENT_PRESETS = [
+    ("Blue", "#3b82f6"),
+    ("Indigo", "#6366f1"),
+    ("Purple", "#8b5cf6"),
+    ("Pink", "#ec4899"),
+    ("Red", "#ef4444"),
+    ("Orange", "#f97316"),
+    ("Amber", "#f59e0b"),
+    ("Green", "#10b981"),
+    ("Teal", "#14b8a6"),
+    ("Cyan", "#06b6d4"),
+]
+
+
+def _lighten(hexcolor, factor=0.25):
+    r, g, b = hex_to_rgb(hexcolor)
+    return "#%02x%02x%02x" % (
+        min(255, int(r + (255 - r) * factor)),
+        min(255, int(g + (255 - g) * factor)),
+        min(255, int(b + (255 - b) * factor)),
+    )
+
+
+def apply_accent(color):
+    """Set the global ACCENT / ACCENT_HOVER used across the app."""
+    global ACCENT, ACCENT_HOVER
+    if not color:
+        color = "#3b82f6"
+    ACCENT = color
+    ACCENT_HOVER = _lighten(color, 0.22)
+
+
+_ICON_CACHE = {}
+
+
+def load_icon(name, size=18):
+    """Load a bundled icon PNG as a tk.PhotoImage (cached)."""
+    key = (name, size)
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+    path = resource_path(os.path.join("icons", name + ".png"))
+    img = None
+    try:
+        img = tk.PhotoImage(file=path)
+        if img.width() != size or img.height() != size:
+            # Nearest-ish resize via subsample/zoom is coarse; icons are 18px already.
+            pass
+    except tk.TclError:
+        img = None
+    _ICON_CACHE[key] = img
+    return img
 
 
 def round_rect(canvas, x1, y1, x2, y2, r, **kw):
@@ -316,18 +371,19 @@ class PreviewWindow:
         self.canvas.bind("<ButtonRelease-1>", self._on_drag_end)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
 
-        # ---- Color panel (MTA-style vehicle colors) ----
-        self._build_color_panel(win)
-
         bar = tk.Frame(win, bg=BG)
         bar.pack(fill="x", padx=22, pady=(12, 16))
         self.info = tk.Label(bar, text="", bg=BG, fg=DIM, font=(FONT, 9),
                              justify="left", anchor="w")
         self.info.pack(side="left", fill="x", expand=True)
-        self.app._btn(bar, "↺ Reset view", self._reset_view, kind="ghost",
-                      padx=14, pady=6, font=(FONT, 9)).pack(side="right")
-        self.app._btn(bar, "✕ Close", win.destroy, kind="outline",
-                      padx=14, pady=6, font=(FONT, 9)).pack(side="right", padx=(0, 8))
+        self.app._btn(bar, "Reset view", self._reset_view, kind="ghost",
+                      padx=12, pady=6, font=(FONT, 9),
+                      image=self.app._icon("refresh"),
+                      compound="left").pack(side="right")
+        self.app._btn(bar, "Close", win.destroy, kind="outline",
+                      padx=12, pady=6, font=(FONT, 9),
+                      image=self.app._icon("close"),
+                      compound="left").pack(side="right", padx=(0, 8))
 
         win.update_idletasks()
         try:
@@ -581,7 +637,7 @@ class PreviewWindow:
             w, h = cw, ch
             ntri = dff_view.MAX_PREVIEW_TRIS
         png = dff_view.render_png(self.mesh, self.yaw, self.pitch, w, h,
-                                  self.zoom, ntri, colors=self._current_colors())
+                                  self.zoom, ntri)
         photo = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
         if scale > 1:
             photo = photo.zoom(scale, scale)
@@ -623,7 +679,12 @@ class PreviewWindow:
             return
         step = 1.12 if event.delta > 0 else (1 / 1.12)
         self.zoom = max(0.4, min(3.0, self.zoom * step))
-        self._schedule("full", 120)
+        self._schedule("drag", 10)
+        try:
+            self.win.after(180, lambda: self._schedule("full", 10)
+                          if self.mesh and self.win.winfo_exists() else None)
+        except tk.TclError:
+            pass
 
     def _reset_view(self):
         self.yaw = -0.75
@@ -640,6 +701,7 @@ class BuilderApp:
     def __init__(self, root, settings=None):
         self.root = root
         self.settings = settings or Settings()
+        apply_accent(self.settings.get("accent"))
         self.txd_path = ""
         self.dff_path = ""
         self.selected_target = None  # (model_id, name)
@@ -648,6 +710,11 @@ class BuilderApp:
         self.preview_error = False
         self._drag = None
         self._preview = None
+        self._settings_open = False
+        self._settings_anim_target = 0
+        self._settings_on_done = None
+        self._settings_overlay = None
+        self._settings_done_var = None
 
         root.title(APP_TITLE)
         root.configure(bg=BG)
@@ -692,6 +759,9 @@ class BuilderApp:
 
         widget.bind("<Enter>", show)
         widget.bind("<Leave>", hide)
+
+    def _icon(self, name, size=18):
+        return load_icon(name, size)
 
     # ---------------- style (ttk widgets only) ----------------
     def _make_style(self):
@@ -786,8 +856,8 @@ class BuilderApp:
 
         tk.Label(head, text="v" + APP_VERSION, bg=BG, fg=DIM,
                  font=(FONT, 10)).pack(side="right", padx=(0, 12), pady=(6, 0))
-        settings_btn = self._btn(head, "⚙", self._open_settings, kind="ghost",
-                  padx=12, pady=6, font=(FONT_BOLD, 15))
+        settings_btn = self._btn(head, "", self._open_settings, kind="ghost",
+                  padx=10, pady=6, image=self._icon("settings"))
         settings_btn.pack(side="right")
         self._tooltip(settings_btn, "Settings")
 
@@ -899,9 +969,10 @@ class BuilderApp:
         self.preview_canvas.pack(fill="both", expand=True, padx=1, pady=1)
         self.preview_canvas.bind("<Configure>", lambda _e: self._draw_placeholder())
 
-        self.preview_btn = self._btn(b4, "👁 VIEW 3D PREVIEW", self._open_preview,
+        self.preview_btn = self._btn(b4, "VIEW 3D PREVIEW", self._open_preview,
                                      kind="primary", font=(FONT_BOLD, 11),
-                                     pady=11)
+                                     pady=11, image=self._icon("preview"),
+                                     compound="left")
         self.preview_btn.pack(fill="x", pady=(12, 8))
 
         self.preview_info_var = tk.StringVar(
@@ -915,9 +986,10 @@ class BuilderApp:
         foot.grid(row=2, column=0, sticky="ew", padx=28, pady=(16, 20))
         foot.columnconfigure(0, weight=1)
 
-        self.save_btn = self._btn(foot, "💾 SAVE RESOURCE", self._on_save,
+        self.save_btn = self._btn(foot, "SAVE RESOURCE", self._on_save,
                                   kind="success", font=(FONT_BOLD, 11),
-                                  padx=30, pady=11)
+                                  padx=24, pady=11, image=self._icon("save"),
+                                  compound="left")
         self.save_btn.grid(row=0, column=1, sticky="e", padx=(16, 0))
 
         self.status_var = tk.StringVar(
@@ -940,8 +1012,9 @@ class BuilderApp:
                  anchor="w").pack(fill="x")
         tk.Label(txt, textvariable=size_var, bg=PANEL, fg=DIM, font=(FONT, 9),
                  anchor="w").pack(fill="x")
-        self._btn(row, "📂 Browse", command, kind="outline", padx=16, pady=6,
-                  font=(FONT, 9)).pack(side="right")
+        self._btn(row, "Browse", command, kind="outline", padx=12, pady=6,
+                  font=(FONT, 9), image=self._icon("browse"),
+                  compound="left").pack(side="right")
 
     def _draw_placeholder(self):
         c = self.preview_canvas
@@ -1111,118 +1184,294 @@ class BuilderApp:
         except tk.TclError:
             pass
 
-    # ---------------- settings ----------------
+    # ---------------- settings (in-app view) ----------------
+    def _build_settings_view(self):
+        if self._settings_overlay is not None:
+            return
+        ov = tk.Frame(self.root, bg=BG)
+        self._settings_overlay = ov
+
+        # Header
+        head = tk.Frame(ov, bg=BG)
+        head.pack(fill="x", padx=28, pady=(20, 10))
+        back_btn = self._btn(head, "", self._close_settings, kind="ghost",
+                             padx=10, pady=6, image=self._icon("back"))
+        back_btn.pack(side="left")
+        self._tooltip(back_btn, "Back")
+        tk.Label(head, text="Settings", bg=BG, fg=TEXT,
+                 font=(FONT_BOLD, 20)).pack(side="left", padx=(12, 0))
+        tk.Label(head, text="Saved once. Used for every mod you build.",
+                 bg=BG, fg=DIM, font=(FONT, 10)).pack(side="left", padx=(14, 0),
+                                                       pady=(6, 0))
+
+        # Scrollable body
+        wrap = tk.Frame(ov, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=28, pady=(0, 20))
+        canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
+        sb.pack(side="right", fill="y")
+        canvas.configure(yscrollcommand=sb.set)
+        body = tk.Frame(canvas, bg=BG)
+        win_id = canvas.create_window((0, 0), window=body, anchor="nw")
+
+        def _on_canvas_configure(e):
+            canvas.itemconfigure(win_id, width=e.width)
+
+        canvas.bind("<Configure>", _on_canvas_configure)
+        body.bind("<Configure>", lambda _e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+
+        # variables
+        self.s_author = tk.StringVar(value=self.settings.get("author"))
+        self.s_output = tk.StringVar(value=self.settings.get("output_dir"))
+        self.s_open = tk.BooleanVar(value=bool(self.settings.get("open_after_save")))
+        self.s_repo = tk.StringVar(value=self.settings.get("update_repo"))
+        self.s_auto = tk.BooleanVar(value=bool(self.settings.get("check_updates_on_start")))
+
+        # ---- General section ----
+        self._settings_section(body, "GENERAL")
+        card, b = self._card(body, "AUTHOR & OUTPUT", "saved once")
+        card.pack(fill="x", pady=(0, 16))
+
+        tk.Label(b, text="Author name", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w")
+        e1 = flat_entry(b, self.s_author, width=40)
+        e1.pack(fill="x", pady=(4, 10))
+
+        tk.Label(b, text="Output folder", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w")
+        row = tk.Frame(b, bg=PANEL)
+        row.pack(fill="x", pady=(4, 8))
+        e2 = flat_entry(row, self.s_output, width=34)
+        e2.pack(side="left", fill="x", expand=True)
+        self._btn(row, "Browse", lambda: self._pick_output_dir(self.s_output),
+                  kind="outline", padx=10, pady=5, font=(FONT, 9),
+                  image=self._icon("browse"), compound="left").pack(
+            side="right", padx=(8, 0))
+
+        tk.Checkbutton(b, text="Ask to open the folder after save",
+                       variable=self.s_open, bg=PANEL, fg=TEXT,
+                       selectcolor=FIELD, activebackground=PANEL,
+                       activeforeground=TEXT, highlightthickness=0, bd=0,
+                       font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(4, 0))
+
+        # ---- Updates section ----
+        self._settings_section(body, "UPDATES")
+        card2, b2 = self._card(body, "GITHUB UPDATES", "optional")
+        card2.pack(fill="x", pady=(0, 16))
+        tk.Label(b2, text="GitHub repo (owner/name)", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w")
+        e3 = flat_entry(b2, self.s_repo, width=40)
+        e3.pack(fill="x", pady=(4, 8))
+        tk.Checkbutton(b2, text="Check for updates when the app starts",
+                       variable=self.s_auto, bg=PANEL, fg=TEXT,
+                       selectcolor=FIELD, activebackground=PANEL,
+                       activeforeground=TEXT, highlightthickness=0, bd=0,
+                       font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(0, 10))
+        upd = tk.Frame(b2, bg=PANEL)
+        upd.pack(fill="x")
+        self._btn(upd, "Check for updates", self._check_for_updates,
+                  kind="outline", padx=12, pady=6, font=(FONT, 9),
+                  image=self._icon("download"), compound="left").pack(side="left")
+        self._btn(upd, "Update patches", self._open_update_patches,
+                  kind="outline", padx=12, pady=6, font=(FONT, 9),
+                  image=self._icon("patches"), compound="left").pack(
+            side="left", padx=(8, 0))
+
+        # ---- Appearance section ----
+        self._settings_section(body, "APPEARANCE")
+        card3, b3 = self._card(body, "APP COLOR", "choose a preset")
+        card3.pack(fill="x", pady=(0, 16))
+        tk.Label(b3, text="Pick the accent color for the whole UI.",
+                 bg=PANEL, fg=DIM, font=(FONT, 9)).pack(anchor="w", pady=(0, 8))
+        grid = tk.Frame(b3, bg=PANEL)
+        grid.pack(fill="x")
+        current = self.settings.get("accent") or ACCENT
+        for idx, (name, hexc) in enumerate(ACCENT_PRESETS):
+            r, c = divmod(idx, 5)
+            btn = tk.Button(grid, text="", bg=hexc, width=4, height=2,
+                            relief="flat", bd=0, cursor="hand2",
+                            highlightthickness=2,
+                            highlightbackground=("#ffffff" if hexc.lower() == str(current).lower() else BORDER),
+                            highlightcolor=hexc,
+                            command=lambda h=hexc: self._apply_accent_preset(h))
+            btn.grid(row=r, column=c, padx=4, pady=4, sticky="nsew")
+            grid.columnconfigure(c, weight=1)
+            self._tooltip(btn, name)
+
+        # ---- Update patches viewer ----
+        self._settings_section(body, "UPDATE PATCHES")
+        card4, b4 = self._card(body, "CHANGELOG", "current and past")
+        card4.pack(fill="x", pady=(0, 16))
+        txt_wrap = tk.Frame(b4, bg=BORDER)
+        txt_wrap.pack(fill="both", expand=True)
+        txt = tk.Text(txt_wrap, bg=FIELD, fg=TEXT, font=(FONT, 10),
+                      relief="flat", bd=0, highlightthickness=0,
+                      wrap="word", padx=10, pady=10, height=10)
+        txt.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        sb2 = ttk.Scrollbar(txt_wrap, orient="vertical", command=txt.yview)
+        sb2.pack(side="right", fill="y")
+        txt.configure(yscrollcommand=sb2.set)
+        for ver, label, notes in CHANGELOG:
+            tag = "current" if ver == APP_VERSION else "past"
+            txt.insert("end", f"v{ver}  —  {label}\n", ("h",))
+            txt.insert("end", notes + "\n\n")
+        txt.configure(state="disabled")
+        try:
+            txt.tag_configure("h", foreground=ACCENT, font=(FONT_BOLD, 11))
+        except tk.TclError:
+            pass
+
+        # Footer buttons
+        foot = tk.Frame(ov, bg=BG)
+        foot.pack(fill="x", padx=28, pady=(0, 20))
+        self._btn(foot, "Save", self._save_settings, kind="success",
+                  padx=20, pady=8, image=self._icon("save"),
+                  compound="left").pack(side="right")
+        self._btn(foot, "Cancel", self._close_settings, kind="ghost",
+                  padx=14, pady=8, image=self._icon("close"),
+                  compound="left").pack(side="right", padx=(0, 8))
+
+    def _settings_section(self, parent, title):
+        tk.Label(parent, text=title, bg=BG, fg=ACCENT,
+                 font=(FONT_BOLD, 9)).pack(anchor="w", pady=(12, 6))
+
+    def _pick_output_dir(self, var):
+        d = filedialog.askdirectory(parent=self.root,
+                                    title="Choose the output folder",
+                                    initialdir=var.get() or os.path.expanduser("~/Desktop"))
+        if d:
+            var.set(d)
+
+    def _apply_accent_preset(self, color):
+        self.settings.set("accent", color)
+        self.settings.save()
+        apply_accent(color)
+        # rebuild UI to apply new accent everywhere
+        self._rebuild_ui()
+
+    def _save_settings(self):
+        self.settings.set("author", self.s_author.get().strip())
+        self.settings.set("output_dir", self.s_output.get().strip())
+        self.settings.set("open_after_save", bool(self.s_open.get()))
+        self.settings.set("update_repo", self.s_repo.get().strip())
+        self.settings.set("check_updates_on_start", bool(self.s_auto.get()))
+        self.settings.save()
+        self._update_author_label()
+        self._close_settings()
+
     def _open_settings(self, required=False):
-        win = tk.Toplevel(self.root)
-        win.title("⚙ Settings")
-        win.configure(bg=BG)
-        win.resizable(False, False)
-        win.transient(self.root)
-        win.grab_set()
-
-        outer = tk.Frame(win, bg=BORDER)
-        outer.pack(padx=20, pady=20, fill="both", expand=True)
-        panel = tk.Frame(outer, bg=PANEL)
-        panel.pack(fill="both", expand=True, padx=1, pady=1)
-        tk.Frame(panel, bg=ACCENT, height=2).pack(fill="x")
-
-        tk.Label(panel, text="⚙  Settings", bg=PANEL, fg=TEXT,
-                 font=(FONT_BOLD, 15)).grid(row=0, column=0, columnspan=3,
-                                            sticky="w", padx=20, pady=(18, 2))
-        tk.Label(panel, text="Saved once. Used for every mod you build.",
-                 bg=PANEL, fg=DIM, font=(FONT, 9)).grid(
-            row=1, column=0, columnspan=3, sticky="w", padx=20, pady=(0, 14))
-
-        tk.Label(panel, text="Author name", bg=PANEL, fg=TEXT,
-                 font=(FONT, 10)).grid(row=2, column=0, sticky="w",
-                                       padx=(20, 10), pady=6)
-        author_var = tk.StringVar(value=self.settings.get("author"))
-        e1 = flat_entry(panel, author_var, width=36)
-        e1.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(0, 20), pady=6)
-
-        tk.Label(panel, text="Output folder", bg=PANEL, fg=TEXT,
-                 font=(FONT, 10)).grid(row=3, column=0, sticky="w",
-                                       padx=(20, 10), pady=6)
-        out_var = tk.StringVar(value=self.settings.get("output_dir"))
-        e2 = flat_entry(panel, out_var, width=30)
-        e2.grid(row=3, column=1, sticky="ew", pady=6)
-
-        def pick_out():
-            d = filedialog.askdirectory(parent=win, title="Choose the output folder",
-                                        initialdir=out_var.get() or os.path.expanduser("~/Desktop"))
-            if d:
-                out_var.set(d)
-
-        self._btn(panel, "📂 Browse", pick_out, kind="outline", padx=10, pady=5,
-                  font=(FONT, 9)).grid(row=3, column=2, sticky="e", padx=(8, 20))
-
-        open_var = tk.BooleanVar(value=bool(self.settings.get("open_after_save")))
-        tk.Checkbutton(panel, text="Ask to open the folder after save", variable=open_var,
-                       bg=PANEL, fg=TEXT, selectcolor=FIELD, activebackground=PANEL,
-                       activeforeground=TEXT, highlightthickness=0, bd=0,
-                       font=(FONT, 10), cursor="hand2").grid(
-            row=4, column=0, columnspan=3, sticky="w", padx=18, pady=(6, 4))
-
-        # ---- Updates ----
-        tk.Label(panel, text="🔄  UPDATES", bg=PANEL, fg=ACCENT,
-                 font=(FONT_BOLD, 9)).grid(row=5, column=0, columnspan=3,
-                                           sticky="w", padx=20, pady=(12, 4))
-        tk.Label(panel, text="GitHub repo (owner/name)", bg=PANEL, fg=TEXT,
-                 font=(FONT, 10)).grid(row=6, column=0, sticky="w",
-                                       padx=(20, 10), pady=6)
-        repo_var = tk.StringVar(value=self.settings.get("update_repo"))
-        e3 = flat_entry(panel, repo_var, width=36)
-        e3.grid(row=6, column=1, columnspan=2, sticky="ew", padx=(0, 20), pady=6)
-        auto_var = tk.BooleanVar(value=bool(self.settings.get("check_updates_on_start")))
-        tk.Checkbutton(panel, text="Check for updates when the app starts", variable=auto_var,
-                       bg=PANEL, fg=TEXT, selectcolor=FIELD, activebackground=PANEL,
-                       activeforeground=TEXT, highlightthickness=0, bd=0,
-                       font=(FONT, 10), cursor="hand2").grid(
-            row=7, column=0, columnspan=3, sticky="w", padx=18, pady=(4, 4))
-
-        upd_btns = tk.Frame(panel, bg=PANEL)
-        upd_btns.grid(row=8, column=0, columnspan=3, sticky="w", padx=18, pady=(4, 8))
-        self._btn(upd_btns, "🔄 Check for updates", self._check_for_updates,
-                  kind="outline", padx=12, pady=5, font=(FONT, 9)).pack(side="left")
-        self._btn(upd_btns, "📋 Update patches", self._open_update_patches,
-                  kind="outline", padx=12, pady=5, font=(FONT, 9)).pack(side="left", padx=(8, 0))
-
-        # ---- About ----
-        tk.Label(panel, text="🤖  ABOUT", bg=PANEL, fg=ACCENT,
-                 font=(FONT_BOLD, 9)).grid(row=9, column=0, columnspan=3,
-                                           sticky="w", padx=20, pady=(12, 4))
-        tk.Label(panel, text="Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash)",
-                 bg=PANEL, fg=DIM, font=(FONT, 9)).grid(
-            row=10, column=0, columnspan=3, sticky="w", padx=20, pady=(0, 4))
-
+        if self._settings_overlay is None:
+            self._build_settings_view()
+        # populate fields
+        try:
+            self.s_author.set(self.settings.get("author"))
+            self.s_output.set(self.settings.get("output_dir"))
+            self.s_open.set(bool(self.settings.get("open_after_save")))
+            self.s_repo.set(self.settings.get("update_repo"))
+            self.s_auto.set(bool(self.settings.get("check_updates_on_start")))
+        except Exception:
+            pass
         if required:
-            tk.Label(panel, text="Write your author name to continue. It is saved once.",
-                     bg=PANEL, fg=RED, font=(FONT, 9)).grid(
-                row=11, column=0, columnspan=3, sticky="w", padx=22, pady=(2, 0))
+            self._settings_done_var = tk.BooleanVar(value=False)
+        self._settings_open = True
+        w = max(self.root.winfo_width(), 1080)
+        self._settings_overlay.place(x=w, y=0, relwidth=1, relheight=1)
+        self._settings_overlay.lift()
+        self._slide_settings_to(0)
+        if required:
+            self.root.wait_variable(self._settings_done_var)
 
-        def save_close():
-            self.settings.set("author", author_var.get().strip())
-            self.settings.set("output_dir", out_var.get().strip())
-            self.settings.set("open_after_save", bool(open_var.get()))
-            self.settings.set("update_repo", repo_var.get().strip())
-            self.settings.set("check_updates_on_start", bool(auto_var.get()))
-            self.settings.save()
-            self._update_author_label()
-            win.destroy()
+    def _close_settings(self):
+        if not self._settings_open:
+            return
+        w = max(self.root.winfo_width(), 1080)
+        self._slide_settings_to(w, on_done=self._finish_close_settings)
 
-        btns = tk.Frame(panel, bg=PANEL)
-        btns.grid(row=12, column=0, columnspan=3, sticky="e", padx=20, pady=(14, 18))
-        self._btn(btns, "💾 Save", save_close, kind="success", padx=20, pady=6).pack(side="right")
-        self._btn(btns, "✕ Cancel", win.destroy, kind="ghost", padx=14, pady=6).pack(
-            side="right", padx=(0, 8))
+    def _finish_close_settings(self):
+        try:
+            self._settings_overlay.place_forget()
+        except tk.TclError:
+            pass
+        self._settings_open = False
+        if self._settings_done_var is not None:
+            try:
+                self._settings_done_var.set(True)
+            except tk.TclError:
+                pass
+            self._settings_done_var = None
 
-        panel.columnconfigure(1, weight=1)
-        win.update_idletasks()
-        px = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
-        py = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
-        win.geometry(f"+{max(0, px)}+{max(0, py)}")
-        e1.focus_set()
-        self.root.wait_window(win)
+    def _slide_settings_to(self, target, on_done=None):
+        self._settings_anim_target = target
+        self._settings_on_done = on_done
+        self._do_slide_settings()
+
+    def _do_slide_settings(self):
+        if self._settings_overlay is None or not self._settings_overlay.winfo_exists():
+            return
+        x = self._settings_overlay.winfo_x()
+        target = self._settings_anim_target
+        if x == target:
+            if self._settings_on_done:
+                cb = self._settings_on_done
+                self._settings_on_done = None
+                cb()
+            return
+        if x < target:
+            step = min(80, target - x)
+        else:
+            step = max(-80, target - x)
+        nx = x + step
+        self._settings_overlay.place(x=nx, y=0, relwidth=1, relheight=1)
+        self.root.after(16, self._do_slide_settings)
+
+    def _rebuild_ui(self):
+        # preserve state
+        state = {
+            "txd_path": self.txd_path,
+            "dff_path": self.dff_path,
+            "type": self.type_var.get() if hasattr(self, "type_var") else md.CATEGORY_VEHICLES,
+            "search": self.search_var.get() if hasattr(self, "search_var") else "",
+            "custom_id": self.custom_id_var.get() if hasattr(self, "custom_id_var") else "",
+            "name": self.name_var.get() if hasattr(self, "name_var") else "",
+            "selected_target": self.selected_target,
+        }
+        if self._preview is not None:
+            try:
+                if self._preview.win.winfo_exists():
+                    self._preview.win.destroy()
+            except tk.TclError:
+                pass
+            self._preview = None
+        for w in self.root.winfo_children():
+            w.destroy()
+        self.__init__(self.root, self.settings)
+        if state["txd_path"] and os.path.isfile(state["txd_path"]):
+            self._set_txd(state["txd_path"])
+        if state["dff_path"] and os.path.isfile(state["dff_path"]):
+            self._set_dff(state["dff_path"])
+        try:
+            self.type_var.set(state["type"])
+            self._on_type_change()
+        except Exception:
+            pass
+        try:
+            self.search_var.set(state["search"])
+            self.custom_id_var.set(state["custom_id"])
+            self.name_var.set(state["name"])
+        except Exception:
+            pass
+        self.selected_target = state["selected_target"]
+        if self.selected_target:
+            try:
+                vid, name = self.selected_target
+                self.picked_label.configure(
+                    text=f"Selected: {name}  ·  ID {vid}", fg=GREEN)
+            except Exception:
+                pass
+        self._update_summary()
+        self._update_author_label()
 
     # ---------------- update patches / changelog ----------------
     def _open_update_patches(self):

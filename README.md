@@ -4,6 +4,10 @@ Repo: https://github.com/homeless-sasquatch69/VehicleModBuilder
 
 Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash).
 
+## Credits
+
+UI icons are from [Tabler Icons](https://tabler.io/icons) (MIT License). Thanks to the Tabler project for the free icons.
+
 ## Screenshots
 
 ![Screenshot 1](screenshots/screenshot-1.png)
