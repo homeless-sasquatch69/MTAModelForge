@@ -1,10 +1,10 @@
-; Model Mod Builder - Inno Setup installer script
+; MTA Model Forge - Inno Setup installer script
 ; Compile with: ISCC.exe installer.iss
 
-#define MyAppName "Model Mod Builder"
-#define MyAppVersion "1.0.2"
+#define MyAppName "MTA Model Forge"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Sassyntha"
-#define MyAppExeName "ModelModBuilder.exe"
+#define MyAppExeName "MTAModelForge.exe"
 
 [Setup]
 AppId={{A7E4B1C2-6D3F-4A8E-9B5C-2F1D3E4A5B6C}
@@ -12,7 +12,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.0.2.0
+VersionInfoVersion=1.0.3.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
@@ -25,7 +25,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=LICENSE.txt
 OutputDir=dist
-OutputBaseFilename=ModelModBuilder-Setup-{#MyAppVersion}
+OutputBaseFilename=MTAModelForge-Setup-{#MyAppVersion}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -58,4 +58,4 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: 
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{userappdata}\ModelModBuilder"
+Type: filesandordirs; Name: "{userappdata}\MTAModelForge"

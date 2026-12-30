@@ -1,4 +1,4 @@
-"""MTA Model Mod Builder - desktop app (experimental).
+"""MTA Model Forge - desktop app.
 
 Makes a ready MTA model resource from a .txd and a .dff file.
 Works for vehicles, peds, weapons and any custom model ID.
@@ -21,13 +21,22 @@ from tkinter import filedialog, messagebox, ttk
 import dff_view
 import models_data as md
 
-APP_TITLE = "Model Mod Builder"
-APP_VERSION = "1.0.2"
+APP_TITLE = "MTA Model Forge"
+APP_VERSION = "1.0.3"
 SETTINGS_FILE = "settings.json"
+SETTINGS_APP_DIR = "MTAModelForge"
 
 # Update patches (changelog) shown in Settings -> Update patches
 CHANGELOG = [
-    ("1.0.2", "Current version",
+    ("1.0.3", "Current version",
+     "- Renamed the app to MTA Model Forge.\n"
+     "- New dark custom title bar with minimize, maximize and close buttons.\n"
+     "- Settings pop-up slides in smoothly; the main page stays visible and blurred.\n"
+     "- Settings scrolls with the mouse wheel and the changelog scrolls with it.\n"
+     "- Back button works; Esc and a click outside the card also close Settings.\n"
+     "- The 'made by an AI' note is now at the very bottom of the Settings content.\n"
+     "- Rewritten README for search and for other developers and AI."),
+    ("1.0.2", "Previous update",
      "- Added MTA-style vehicle color support to the 3D preview.\n"
      "- Color panel with up to 4 color slots; unused slots are grayed out.\n"
      "- Hex color input, color picker, darken/contrast slider, palette.\n"
@@ -74,16 +83,24 @@ def resource_path(name):
 
 
 def settings_path():
-    """Settings file: %APPDATA%\\ModelModBuilder for the installed .exe,
+    """Settings file: %APPDATA%\\MTAModelForge for the installed .exe,
     next to the script when run from source."""
     if getattr(sys, "frozen", False):
-        base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
-                            "ModelModBuilder")
+        appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+        base = os.path.join(appdata, SETTINGS_APP_DIR)
         try:
             os.makedirs(base, exist_ok=True)
         except OSError:
             base = os.path.dirname(os.path.abspath(sys.executable))
-        return os.path.join(base, SETTINGS_FILE)
+        new_path = os.path.join(base, SETTINGS_FILE)
+        # Keep settings from the old app name (Model Mod Builder).
+        old_path = os.path.join(appdata, "ModelModBuilder", SETTINGS_FILE)
+        if not os.path.isfile(new_path) and os.path.isfile(old_path):
+            try:
+                shutil.copy2(old_path, new_path)
+            except OSError:
+                pass
+        return new_path
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), SETTINGS_FILE)
 
 
@@ -711,12 +728,25 @@ class BuilderApp:
         self._drag = None
         self._preview = None
         self._settings_open = False
-        self._settings_anim_target = 0
+        self._settings_closing = False
         self._settings_on_done = None
         self._settings_overlay = None
         self._settings_card = None
-        self._settings_size = (600, 680)
+        self._settings_canvas = None
+        self._settings_body = None
+        self._settings_backdrop = None
+        self._settings_backdrop_id = None
+        self._settings_back_btn = None
+        self._backdrop_frames = []
         self._settings_done_var = None
+        # Custom window chrome (title bar, resize grips)
+        self._custom_chrome = sys.platform.startswith("win")
+        self._maximized = False
+        self._restore_geom = None
+        self._drag_offset = None
+        self._resize_state = None
+        self._max_btn = None
+        self._hwnd = None
 
         root.title(APP_TITLE)
         root.configure(bg=BG)
@@ -724,15 +754,264 @@ class BuilderApp:
             root.iconbitmap(resource_path("icon.ico"))
         except tk.TclError:
             pass
-        root.geometry("1200x820")
         root.minsize(1080, 760)
+        if self._custom_chrome:
+            try:
+                root.overrideredirect(True)
+            except tk.TclError:
+                self._custom_chrome = False
+        self._center_initial_window()
 
         self._make_style()
         self._build_ui()
+        if self._custom_chrome and not getattr(root, "_mta_chrome_ready", False):
+            self._apply_taskbar_style()
+            root.after(120, self._focus_window)
         self._on_type_change()
         self._update_author_label()
         if self.settings.get("check_updates_on_start"):
             self.root.after(3000, lambda: self._check_for_updates(silent=True))
+
+    # ---------------- window chrome (custom title bar) ----------------
+    def _work_area(self):
+        """Usable screen area (without the taskbar) as (x, y, w, h)."""
+        if sys.platform.startswith("win"):
+            try:
+                import ctypes
+                from ctypes import wintypes
+                rect = wintypes.RECT()
+                if ctypes.windll.user32.SystemParametersInfoW(
+                        0x0030, 0, ctypes.byref(rect), 0):
+                    return (rect.left, rect.top,
+                            rect.right - rect.left, rect.bottom - rect.top)
+            except Exception:
+                pass
+        return (0, 0, self.root.winfo_screenwidth(),
+                self.root.winfo_screenheight())
+
+    def _center_initial_window(self):
+        wx, wy, ww, wh = self._work_area()
+        w = max(min(1200, ww), min(1080, ww))
+        h = max(min(820, wh), min(760, wh))
+        x = wx + (ww - w) // 2
+        y = wy + (wh - h) // 2
+        self.root.geometry(f"{w}x{h}+{max(wx, x)}+{max(wy, y)}")
+
+    def _focus_window(self):
+        try:
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+
+    def _apply_taskbar_style(self):
+        """Keep the borderless window in the Windows taskbar and Alt-Tab list."""
+        if not sys.platform.startswith("win"):
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            self.root.update_idletasks()
+            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW = -20, 0x00040000, 0x00000080
+            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                                  (ex & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW)
+            self._hwnd = hwnd
+            # Hide and show again so Windows adds the taskbar button.
+            user32.ShowWindow(hwnd, 0)
+            user32.ShowWindow(hwnd, 5)
+            self.root._mta_chrome_ready = True
+        except Exception:
+            self._hwnd = None
+
+    def _build_title_bar(self):
+        bar = tk.Frame(self.root, bg=PANEL, height=40)
+        bar.grid(row=0, column=0, sticky="ew")
+        bar.grid_propagate(False)
+        tk.Frame(bar, bg=BORDER, height=1).pack(side="bottom", fill="x")
+        inner = tk.Frame(bar, bg=PANEL)
+        inner.pack(fill="both", expand=True)
+
+        logo = tk.Canvas(inner, width=22, height=22, bg=PANEL,
+                         highlightthickness=0, bd=0)
+        logo.pack(side="left", padx=(12, 8), pady=8)
+        round_rect(logo, 1, 1, 21, 21, 5, fill=ACCENT, outline="")
+        logo.create_text(11, 11, text="M", fill="#04121d",
+                         font=(FONT_BOLD, 10))
+        title_lbl = tk.Label(inner, text=APP_TITLE, bg=PANEL, fg=TEXT,
+                             font=(FONT_BOLD, 9))
+        title_lbl.pack(side="left")
+
+        self._title_bar_close = self._title_button(inner, "close", self._on_close)
+        self._max_btn = self._title_button(inner, "max", self._toggle_maximize)
+        self._title_bar_min = self._title_button(inner, "min", self._minimize)
+        self._title_bar_close.pack(side="right", fill="y")
+        self._max_btn.pack(side="right", fill="y")
+        self._title_bar_min.pack(side="right", fill="y")
+
+        for w in (inner, logo, title_lbl):
+            w.bind("<ButtonPress-1>", self._start_move)
+            w.bind("<B1-Motion>", self._on_move)
+            w.bind("<Double-Button-1>", lambda _e: self._toggle_maximize())
+
+    def _title_button(self, parent, kind, command):
+        cv = tk.Canvas(parent, width=46, height=38, bg=PANEL,
+                       highlightthickness=0, bd=0, cursor="hand2")
+
+        def paint(hover=False):
+            glyph = "restore" if (kind == "max" and self._maximized) else kind
+            bg = PANEL
+            col = TEXT
+            if hover:
+                if kind == "close":
+                    bg, col = "#e81123", "#ffffff"
+                else:
+                    bg = "#1b2838"
+            try:
+                cv.configure(bg=bg)
+                cv.delete("all")
+                if glyph == "min":
+                    cv.create_line(16, 21, 30, 21, fill=col, width=1)
+                elif glyph == "max":
+                    cv.create_rectangle(16, 14, 30, 27, outline=col, width=1)
+                elif glyph == "restore":
+                    cv.create_rectangle(16, 16, 28, 27, outline=col, width=1)
+                    cv.create_line(19, 13, 31, 13, fill=col, width=1)
+                    cv.create_line(31, 13, 31, 24, fill=col, width=1)
+                else:
+                    cv.create_line(17, 14, 29, 26, fill=col, width=2)
+                    cv.create_line(29, 14, 17, 26, fill=col, width=2)
+            except tk.TclError:
+                pass
+
+        cv._paint = paint
+        paint(False)
+        cv.bind("<Enter>", lambda _e: paint(True))
+        cv.bind("<Leave>", lambda _e: paint(False))
+        cv.bind("<Button-1>", lambda _e: command())
+        return cv
+
+    def _start_move(self, event):
+        if self._maximized:
+            self._drag_offset = None
+            return
+        self._drag_offset = (event.x_root - self.root.winfo_x(),
+                             event.y_root - self.root.winfo_y())
+
+    def _on_move(self, event):
+        if self._maximized or not self._drag_offset:
+            return
+        x = event.x_root - self._drag_offset[0]
+        y = event.y_root - self._drag_offset[1]
+        try:
+            self.root.geometry(f"+{int(x)}+{int(y)}")
+        except tk.TclError:
+            pass
+
+    def _toggle_maximize(self):
+        try:
+            if self._maximized:
+                self._maximized = False
+                if self._restore_geom:
+                    self.root.geometry(self._restore_geom)
+            else:
+                self._restore_geom = "{}x{}+{}+{}".format(
+                    self.root.winfo_width(), self.root.winfo_height(),
+                    self.root.winfo_x(), self.root.winfo_y())
+                wx, wy, ww, wh = self._work_area()
+                self._maximized = True
+                self.root.geometry(f"{ww}x{wh}+{wx}+{wy}")
+            if self._max_btn is not None:
+                self._max_btn._paint(False)
+        except tk.TclError:
+            pass
+
+    def _minimize(self):
+        if sys.platform.startswith("win"):
+            try:
+                import ctypes
+                hwnd = self._hwnd or ctypes.windll.user32.GetParent(
+                    self.root.winfo_id())
+                ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                return
+            except Exception:
+                pass
+        try:
+            self.root.iconify()
+        except tk.TclError:
+            pass
+
+    def _on_close(self):
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def _build_resize_grips(self):
+        thick = 5
+        corner = 10
+        specs = [
+            ("n", 0.0, 0.0, "nw", None, thick, "size_ns"),
+            ("s", 0.0, 1.0, "sw", None, thick, "size_ns"),
+            ("w", 0.0, 0.0, "nw", thick, None, "size_we"),
+            ("e", 1.0, 0.0, "ne", thick, None, "size_we"),
+            ("nw", 0.0, 0.0, "nw", corner, corner, "size_nw_se"),
+            ("ne", 1.0, 0.0, "ne", corner, corner, "size_ne_sw"),
+            ("sw", 0.0, 1.0, "sw", corner, corner, "size_ne_sw"),
+            ("se", 1.0, 1.0, "se", corner, corner, "size_nw_se"),
+        ]
+        for edge, rx, ry, anchor, width, height, cursor in specs:
+            g = tk.Frame(self.root, bg=BG, cursor=cursor)
+            kw = {"relx": rx, "rely": ry, "anchor": anchor}
+            if width is not None:
+                kw["width"] = width
+            else:
+                kw["relwidth"] = 1.0
+            if height is not None:
+                kw["height"] = height
+            else:
+                kw["relheight"] = 1.0
+            g.place(**kw)
+            g.lift()
+            g.bind("<ButtonPress-1>", lambda e, ed=edge: self._resize_start(e, ed))
+            g.bind("<B1-Motion>", self._resize_move)
+            g.bind("<ButtonRelease-1>", self._resize_end)
+
+    def _resize_start(self, event, edge):
+        if self._maximized:
+            return
+        self._resize_state = {
+            "edge": edge, "x": event.x_root, "y": event.y_root,
+            "w": self.root.winfo_width(), "h": self.root.winfo_height(),
+            "px": self.root.winfo_x(), "py": self.root.winfo_y(),
+        }
+
+    def _resize_move(self, event):
+        rs = self._resize_state
+        if not rs or self._maximized:
+            return
+        edge = rs["edge"]
+        dx = event.x_root - rs["x"]
+        dy = event.y_root - rs["y"]
+        minw, minh = 1080, 760
+        x, y, w, h = rs["px"], rs["py"], rs["w"], rs["h"]
+        if "e" in edge:
+            w = max(minw, rs["w"] + dx)
+        if "s" in edge:
+            h = max(minh, rs["h"] + dy)
+        if "w" in edge:
+            w = max(minw, rs["w"] - dx)
+            x = rs["px"] + (rs["w"] - w)
+        if "n" in edge:
+            h = max(minh, rs["h"] - dy)
+            y = rs["py"] + (rs["h"] - h)
+        try:
+            self.root.geometry(f"{int(w)}x{int(h)}+{int(x)}+{int(y)}")
+        except tk.TclError:
+            pass
+
+    def _resize_end(self, _event):
+        self._resize_state = None
 
     def _tooltip(self, widget, text):
         tip = {"win": None}
@@ -782,6 +1061,14 @@ class BuilderApp:
         style.configure("Vertical.TScrollbar", background=BORDER,
                         troughcolor=FIELD, bordercolor=FIELD,
                         arrowcolor=DIM, lightcolor=BORDER, darkcolor=BORDER)
+        style.configure("Settings.Vertical.TScrollbar", background="#2a3a50",
+                        troughcolor=PANEL, bordercolor=PANEL,
+                        arrowcolor=DIM, lightcolor="#2a3a50", darkcolor="#2a3a50",
+                        arrowsize=14, width=14)
+        style.map("Settings.Vertical.TScrollbar",
+                  background=[("active", ACCENT), ("pressed", ACCENT)],
+                  lightcolor=[("active", ACCENT), ("pressed", ACCENT)],
+                  darkcolor=[("active", ACCENT), ("pressed", ACCENT)])
         self.root.option_add("*TCombobox*Listbox.background", FIELD)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", "#1d4ed8")
@@ -838,11 +1125,15 @@ class BuilderApp:
     # ---------------- layout ----------------
     def _build_ui(self):
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(1, weight=1)
+        base = 0
+        if self._custom_chrome:
+            self._build_title_bar()
+            base = 1
+        self.root.rowconfigure(base + 1, weight=1)
 
         # ---- Header ----
         head = tk.Frame(self.root, bg=BG)
-        head.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 16))
+        head.grid(row=base, column=0, sticky="ew", padx=28, pady=(20, 16))
 
         logo = tk.Canvas(head, width=46, height=46, bg=BG, highlightthickness=0)
         logo.pack(side="left")
@@ -851,7 +1142,7 @@ class BuilderApp:
 
         titles = tk.Frame(head, bg=BG)
         titles.pack(side="left", padx=(14, 0))
-        tk.Label(titles, text="Model Mod Builder", bg=BG, fg=TEXT,
+        tk.Label(titles, text=APP_TITLE, bg=BG, fg=TEXT,
                  font=(FONT_BOLD, 20)).pack(anchor="w")
         tk.Label(titles, text="Turn a TXD and DFF into a ready MTA resource",
                  bg=BG, fg=DIM, font=(FONT, 11)).pack(anchor="w")
@@ -865,7 +1156,7 @@ class BuilderApp:
 
         # ---- Body ----
         body = tk.Frame(self.root, bg=BG)
-        body.grid(row=1, column=0, sticky="nsew", padx=28)
+        body.grid(row=base + 1, column=0, sticky="nsew", padx=28)
         body.columnconfigure(0, weight=11, minsize=560)
         body.columnconfigure(1, weight=8, minsize=380)
         body.rowconfigure(0, weight=1)
@@ -985,7 +1276,7 @@ class BuilderApp:
 
         # ---- Footer ----
         foot = tk.Frame(self.root, bg=BG)
-        foot.grid(row=2, column=0, sticky="ew", padx=28, pady=(16, 20))
+        foot.grid(row=base + 2, column=0, sticky="ew", padx=28, pady=(16, 20))
         foot.columnconfigure(0, weight=1)
 
         self.save_btn = self._btn(foot, "SAVE RESOURCE", self._on_save,
@@ -1001,6 +1292,9 @@ class BuilderApp:
                                      fg=DIM, font=(FONT, 9), justify="left",
                                      anchor="w", wraplength=780)
         self.status_label.grid(row=0, column=0, sticky="w")
+
+        if self._custom_chrome:
+            self._build_resize_grips()
 
     def _file_row(self, panel, badge, name_var, size_var, command):
         row = tk.Frame(panel, bg=PANEL)
@@ -1186,49 +1480,58 @@ class BuilderApp:
         except tk.TclError:
             pass
 
-    # ---------------- settings (in-app view) ----------------
+    # ---------------- settings (in-app pop-up) ----------------
     def _build_settings_view(self):
         if self._settings_overlay is not None:
             return
         ov = tk.Frame(self.root, bg=BG)
         self._settings_overlay = ov
-        ov.bind("<Button-1>", lambda e: self._close_settings() if e.widget is ov else None)
 
-        # Centered pop-up card
+        # Blurred backdrop (shows the main page, blurred and dimmed)
+        backdrop = tk.Canvas(ov, bg=BG, highlightthickness=0, bd=0)
+        backdrop.pack(fill="both", expand=True)
+        self._settings_backdrop = backdrop
+        self._settings_backdrop_id = backdrop.create_image(0, 0, anchor="nw")
+        backdrop.bind("<Button-1>", lambda _e: self._close_settings())
+
+        # Centered pop-up card. Its body scrolls; header and footer stay fixed.
         card = tk.Frame(ov, bg=PANEL, highlightthickness=1,
                         highlightbackground=BORDER)
         self._settings_card = card
-        card.place(relx=0.5, rely=0.5, anchor="center", width=1, height=1)
         card.bind("<Button-1>", lambda e: "break")
 
         # Header
         head = tk.Frame(card, bg=PANEL)
-        head.pack(fill="x", padx=20, pady=(16, 8))
+        head.pack(fill="x", padx=18, pady=(12, 8))
         back_btn = self._btn(head, "", self._close_settings, kind="ghost",
                              padx=10, pady=6, image=self._icon("back"))
         back_btn.pack(side="left")
-        self._tooltip(back_btn, "Back")
+        self._settings_back_btn = back_btn
+        self._tooltip(back_btn, "Back  (Esc)")
         tk.Label(head, text="Settings", bg=PANEL, fg=TEXT,
-                 font=(FONT_BOLD, 18)).pack(side="left", padx=(12, 0))
+                 font=(FONT_BOLD, 16)).pack(side="left", padx=(12, 0))
         tk.Label(head, text="Saved once. Used for every mod you build.",
                  bg=PANEL, fg=DIM, font=(FONT, 9)).pack(side="left", padx=(14, 0),
-                                                       pady=(4, 0))
+                                                       pady=(3, 0))
+        tk.Frame(card, bg=BORDER, height=1).pack(fill="x")
 
-        # Scrollable body
+        # Scrollable body. The mouse wheel works anywhere over the card.
         wrap = tk.Frame(card, bg=PANEL)
-        wrap.pack(fill="both", expand=True, padx=16, pady=(0, 8))
-        canvas = tk.Canvas(wrap, bg=PANEL, highlightthickness=0, bd=0)
+        wrap.pack(fill="both", expand=True, padx=(14, 4), pady=(8, 6))
+        canvas = tk.Canvas(wrap, bg=PANEL, highlightthickness=0, bd=0,
+                           yscrollincrement=28)
         canvas.pack(side="left", fill="both", expand=True)
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
-        sb.pack(side="right", fill="y")
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview,
+                           style="Settings.Vertical.TScrollbar")
+        sb.pack(side="right", fill="y", padx=(4, 6))
         canvas.configure(yscrollcommand=sb.set)
+        self._settings_canvas = canvas
         body = tk.Frame(canvas, bg=BG)
+        self._settings_body = body
         win_id = canvas.create_window((0, 0), window=body, anchor="nw")
 
-        def _on_canvas_configure(e):
-            canvas.itemconfigure(win_id, width=e.width)
-
-        canvas.bind("<Configure>", _on_canvas_configure)
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(win_id, width=e.width))
         body.bind("<Configure>", lambda _e: canvas.configure(
             scrollregion=canvas.bbox("all")))
 
@@ -1241,8 +1544,8 @@ class BuilderApp:
 
         # ---- General section ----
         self._settings_section(body, "GENERAL")
-        card, b = self._card(body, "AUTHOR & OUTPUT", "saved once")
-        card.pack(fill="x", pady=(0, 16))
+        card1, b = self._card(body, "AUTHOR & OUTPUT", "saved once")
+        card1.pack(fill="x", pady=(0, 14))
 
         tk.Label(b, text="Author name", bg=PANEL, fg=TEXT,
                  font=(FONT, 10)).pack(anchor="w")
@@ -1271,7 +1574,7 @@ class BuilderApp:
         # ---- Appearance section ----
         self._settings_section(body, "APPEARANCE")
         card3, b3 = self._card(body, "APP COLOR", "choose a preset")
-        card3.pack(fill="x", pady=(0, 16))
+        card3.pack(fill="x", pady=(0, 14))
         tk.Label(b3, text="Pick the accent color for the whole UI.",
                  bg=PANEL, fg=DIM, font=(FONT, 9)).pack(anchor="w", pady=(0, 8))
         grid = tk.Frame(b3, bg=PANEL)
@@ -1294,40 +1597,74 @@ class BuilderApp:
             grid.columnconfigure(c, weight=1)
             self._tooltip(cv, name)
 
-        # ---- Update patches viewer ----
+        # ---- Update patches viewer (scrolls with the page) ----
         self._settings_section(body, "UPDATE PATCHES")
         card4, b4 = self._card(body, "CHANGELOG", "current and past")
-        card4.pack(fill="x", pady=(0, 16))
-        txt_wrap = tk.Frame(b4, bg=BORDER)
-        txt_wrap.pack(fill="both", expand=True)
-        txt = tk.Text(txt_wrap, bg=FIELD, fg=TEXT, font=(FONT, 10),
-                      relief="flat", bd=0, highlightthickness=0,
-                      wrap="word", padx=10, pady=10, height=10)
-        txt.pack(side="left", fill="both", expand=True, padx=1, pady=1)
-        sb2 = ttk.Scrollbar(txt_wrap, orient="vertical", command=txt.yview)
-        sb2.pack(side="right", fill="y")
-        txt.configure(yscrollcommand=sb2.set)
+        card4.pack(fill="x", pady=(0, 14))
         for ver, label, notes in CHANGELOG:
-            tag = "current" if ver == APP_VERSION else "past"
-            txt.insert("end", f"v{ver}  —  {label}\n", ("h",))
-            txt.insert("end", notes + "\n\n")
-        txt.configure(state="disabled")
-        try:
-            txt.tag_configure("h", foreground=ACCENT, font=(FONT_BOLD, 11))
-        except tk.TclError:
-            pass
+            color = ACCENT if ver == APP_VERSION else DIM
+            tk.Label(b4, text=f"v{ver}  —  {label}", bg=PANEL, fg=color,
+                     font=(FONT_BOLD, 10)).pack(anchor="w", pady=(6, 2))
+            tk.Label(b4, text=notes, bg=PANEL, fg=TEXT, font=(FONT, 9),
+                     justify="left", anchor="w",
+                     wraplength=430).pack(fill="x")
 
-        # Footer buttons
+        # ---- Note at the very bottom of the Settings content ----
+        bottom = tk.Frame(body, bg=BG)
+        bottom.pack(fill="x", pady=(2, 14))
+        tk.Frame(bottom, bg=BORDER, height=1).pack(fill="x", pady=(0, 12))
+        tk.Label(bottom, text="This whole app was made by an AI.",
+                 bg=BG, fg="#5f7184", font=(FONT, 9)).pack()
+
+        # Footer buttons (always visible)
+        tk.Frame(card, bg=BORDER, height=1).pack(fill="x")
         foot = tk.Frame(card, bg=PANEL)
-        foot.pack(fill="x", padx=20, pady=(8, 12))
+        foot.pack(fill="x", padx=18, pady=(10, 12))
         self._btn(foot, "Save", self._save_settings, kind="success",
                   padx=20, pady=8, image=self._icon("save"),
                   compound="left").pack(side="right")
         self._btn(foot, "Cancel", self._close_settings, kind="ghost",
                   padx=14, pady=8, image=self._icon("close"),
                   compound="left").pack(side="right", padx=(0, 8))
-        tk.Label(foot, text="This whole app was made by an AI.",
-                 bg=PANEL, fg="#5f7184", font=(FONT, 8)).pack(side="left")
+
+        # Mouse wheel scrolls the body from every widget in the pop-up.
+        self._bind_wheel(ov)
+
+    def _bind_wheel(self, widget):
+        widget.bind("<MouseWheel>", self._settings_wheel, add="+")
+        widget.bind("<Button-4>",
+                    lambda _e: self._settings_wheel_units(1), add="+")
+        widget.bind("<Button-5>",
+                    lambda _e: self._settings_wheel_units(-1), add="+")
+        for child in widget.winfo_children():
+            self._bind_wheel(child)
+
+    def _settings_wheel(self, event):
+        if not self._settings_open:
+            return "break"
+        if event.delta == 0:
+            return "break"
+        direction = -1 if event.delta > 0 else 1
+        self._settings_scroll(2 * direction)
+        return "break"
+
+    def _settings_wheel_units(self, direction):
+        if not self._settings_open:
+            return "break"
+        self._settings_scroll(2 * direction)
+        return "break"
+
+    def _settings_scroll(self, units):
+        canvas = self._settings_canvas
+        if canvas is None:
+            return
+        try:
+            first, last = canvas.yview()
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                return
+            canvas.yview_scroll(units, "units")
+        except tk.TclError:
+            pass
 
     def _settings_section(self, parent, title):
         tk.Label(parent, text=title, bg=BG, fg=ACCENT,
@@ -1341,11 +1678,14 @@ class BuilderApp:
             var.set(d)
 
     def _apply_accent_preset(self, color):
+        if str(color).lower() == str(self.settings.get("accent") or "").lower():
+            return
         self.settings.set("accent", color)
         self.settings.save()
         apply_accent(color)
-        # rebuild UI to apply new accent everywhere
+        # rebuild UI to apply new accent everywhere, then open Settings again
         self._rebuild_ui()
+        self._open_settings()
 
     def _save_settings(self):
         self.settings.set("author", self.s_author.get().strip())
@@ -1356,6 +1696,73 @@ class BuilderApp:
         self.settings.save()
         self._update_author_label()
         self._close_settings()
+
+    def _settings_card_geometry(self):
+        rw = max(self.root.winfo_width(), 600)
+        rh = max(self.root.winfo_height(), 480)
+        w = min(580, rw - 80)
+        h = max(min(660, rh - 110), min(420, rh - 40))
+        return w, h
+
+    def _place_settings_card(self, offset_y=0):
+        card = self._settings_card
+        if card is None:
+            return
+        w, h = self._settings_card_geometry()
+        try:
+            card.place(relx=0.5, rely=0.5, anchor="center", width=w, height=h,
+                       y=offset_y)
+        except tk.TclError:
+            pass
+
+    def _prepare_backdrop(self):
+        """Take a picture of the window and make blurred, dimmed versions."""
+        self._backdrop_frames = []
+        w = max(self.root.winfo_width(), 100)
+        h = max(self.root.winfo_height(), 100)
+        frames = []
+        try:
+            import io
+            from PIL import Image, ImageEnhance, ImageFilter, ImageGrab
+            full = ImageGrab.grab()
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            sw = max(self.root.winfo_screenwidth(), 1)
+            sh = max(self.root.winfo_screenheight(), 1)
+            sx = full.width / sw
+            sy = full.height / sh
+            box = (int(rx * sx), int(ry * sy),
+                   int((rx + w) * sx), int((ry + h) * sy))
+            crop = full.crop(box)
+            small = crop.resize((max(40, w // 4), max(40, h // 4)),
+                                Image.BILINEAR)
+            # (blur radius in full pixels, brightness)
+            levels = [(0.0, 0.92), (1.6, 0.80), (3.2, 0.68),
+                      (5.0, 0.58), (7.0, 0.52), (9.0, 0.48)]
+            for radius, dim in levels:
+                img = small
+                if radius > 0:
+                    img = img.filter(ImageFilter.GaussianBlur(radius / 4.0))
+                img = ImageEnhance.Brightness(img).enhance(dim)
+                img = img.resize((w, h), Image.BILINEAR)
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                frames.append(tk.PhotoImage(
+                    data=base64.b64encode(buf.getvalue()).decode("ascii")))
+        except Exception:
+            frames = []
+        self._backdrop_frames = frames
+
+    def _set_backdrop_frame(self, step, steps):
+        frames = self._backdrop_frames
+        if not frames:
+            return
+        idx = int(round(step * (len(frames) - 1) / max(1, steps - 1)))
+        idx = max(0, min(len(frames) - 1, idx))
+        try:
+            self._settings_backdrop.itemconfigure(
+                self._settings_backdrop_id, image=frames[idx])
+        except tk.TclError:
+            pass
 
     def _open_settings(self, required=False):
         if self._settings_overlay is None:
@@ -1372,17 +1779,67 @@ class BuilderApp:
         if required:
             self._settings_done_var = tk.BooleanVar(value=False)
         self._settings_open = True
-        self._settings_overlay.place(x=0, y=0, relwidth=1, relheight=1)
-        self._settings_overlay.lift()
-        self._settings_overlay.update_idletasks()
-        self._pop_settings_in()
+        self._settings_closing = False
+        try:
+            self._settings_canvas.yview_moveto(0)
+        except Exception:
+            pass
+        # Capture the clear window before the overlay covers it.
+        self.root.update_idletasks()
+        self._prepare_backdrop()
+        ov = self._settings_overlay
+        ov.place(x=0, y=0, relwidth=1, relheight=1)
+        ov.lift()
+        self.root.update_idletasks()
+        self._set_backdrop_frame(0, 1)
+        self._place_settings_card(24)
+        try:
+            self.root.bind("<Escape>", lambda _e: self._close_settings())
+        except tk.TclError:
+            pass
+        self._animate_settings(0, 14, opening=True, done=None)
         if required:
             self.root.wait_variable(self._settings_done_var)
 
-    def _close_settings(self):
-        if not self._settings_open:
+    def _animate_settings(self, i, total, opening, done):
+        card = self._settings_card
+        if card is None:
+            if done:
+                done()
             return
-        self._pop_settings_out(self._finish_close_settings)
+        try:
+            if not card.winfo_exists():
+                if done:
+                    done()
+                return
+        except tk.TclError:
+            if done:
+                done()
+            return
+        t = min(1.0, (i + 1) / total)
+        if opening:
+            e = 1 - (1 - t) ** 3           # ease-out cubic
+            self._place_settings_card(int(round(24 * (1 - e))))
+            self._set_backdrop_frame(i, total)
+            if i + 1 < total:
+                self.root.after(16, lambda: self._animate_settings(
+                    i + 1, total, True, done))
+        else:
+            e = t * t                       # ease-in quad
+            self._place_settings_card(int(round(20 * e)))
+            self._set_backdrop_frame(total - 1 - i, total)
+            if i + 1 < total:
+                self.root.after(14, lambda: self._animate_settings(
+                    i + 1, total, False, done))
+            elif done:
+                done()
+
+    def _close_settings(self):
+        if not self._settings_open or self._settings_closing:
+            return
+        self._settings_closing = True
+        self._animate_settings(0, 10, opening=False,
+                               done=self._finish_close_settings)
 
     def _finish_close_settings(self):
         try:
@@ -1390,6 +1847,11 @@ class BuilderApp:
         except tk.TclError:
             pass
         self._settings_open = False
+        self._settings_closing = False
+        try:
+            self.root.unbind("<Escape>")
+        except tk.TclError:
+            pass
         if self._settings_done_var is not None:
             try:
                 self._settings_done_var.set(True)
@@ -1397,47 +1859,14 @@ class BuilderApp:
                 pass
             self._settings_done_var = None
 
-    def _pop_settings_in(self):
-        card = self._settings_card
-        if card is None:
-            return
-        tw, th = self._settings_size
-        steps = 12
-
-        def step(i):
-            if card is None or not card.winfo_exists():
-                return
-            t = (i + 1) / steps
-            e = 1 - (1 - t) ** 3
-            card.place_configure(width=max(1, int(tw * e)),
-                                height=max(1, int(th * e)))
-            if i < steps - 1:
-                self.root.after(16, lambda: step(i + 1))
-
-        step(0)
-
-    def _pop_settings_out(self, on_done):
-        card = self._settings_card
-        if card is None:
-            on_done()
-            return
-        tw, th = self._settings_size
-        steps = 8
-
-        def step(i):
-            if card is None or not card.winfo_exists():
-                on_done()
-                return
-            t = 1 - (i + 1) / steps
-            e = t * t
-            card.place_configure(width=max(1, int(tw * e)),
-                                height=max(1, int(th * e)))
-            if i < steps - 1:
-                self.root.after(12, lambda: step(i + 1))
-            else:
-                on_done()
-
     def _rebuild_ui(self):
+        geom_state = {
+            "geom": "{}x{}+{}+{}".format(
+                self.root.winfo_width(), self.root.winfo_height(),
+                self.root.winfo_x(), self.root.winfo_y()),
+            "maximized": self._maximized,
+            "restore": self._restore_geom,
+        }
         # preserve state
         state = {
             "txd_path": self.txd_path,
@@ -1458,6 +1887,16 @@ class BuilderApp:
         for w in self.root.winfo_children():
             w.destroy()
         self.__init__(self.root, self.settings)
+        # keep the window size and place after the rebuild
+        if geom_state["maximized"]:
+            self._restore_geom = geom_state["restore"]
+            self._maximized = True
+            wx, wy, ww, wh = self._work_area()
+            self.root.geometry(f"{ww}x{wh}+{wx}+{wy}")
+            if self._max_btn is not None:
+                self._max_btn._paint(False)
+        else:
+            self.root.geometry(geom_state["geom"])
         if state["txd_path"] and os.path.isfile(state["txd_path"]):
             self._set_txd(state["txd_path"])
         if state["dff_path"] and os.path.isfile(state["dff_path"]):
@@ -1555,7 +1994,7 @@ class BuilderApp:
             result = {"data": None, "error": None}
             try:
                 url = "https://api.github.com/repos/%s/releases/latest" % repo
-                req = urllib.request.Request(url, headers={"User-Agent": "ModelModBuilder"})
+                req = urllib.request.Request(url, headers={"User-Agent": "MTAModelForge"})
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     result["data"] = json.loads(resp.read().decode("utf-8"))
             except Exception as exc:
@@ -1621,7 +2060,7 @@ class BuilderApp:
         def download():
             win.destroy()
             if asset_url:
-                self._download_and_install(asset_url, asset_name or "ModelModBuilder-Setup.exe")
+                self._download_and_install(asset_url, asset_name or "MTAModelForge-Setup.exe")
             else:
                 try:
                     os.startfile(release_url)

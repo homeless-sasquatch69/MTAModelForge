@@ -1,86 +1,227 @@
-# Model Mod Builder
+# MTA Model Forge
 
-> Turn a TXD texture file and a DFF model file into a ready MTA (Multi Theft Auto) resource.
-> Works for vehicles, peds, weapons and any custom model ID.
+**Turn a TXD texture and a DFF model into a ready-to-run MTA:SA resource in a few clicks.**
+MTA Model Forge (Multi Theft Auto Model Forge) is a free, open desktop app for Windows that builds
+MTA:SA model replacement resources (vehicles, peds, weapons, custom model IDs) from GTA:San Andreas
+`.txd` and `.dff` files. It also shows a fast 3D preview of the DFF before you save.
 
-- Repo: https://github.com/homeless-sasquatch69/VehicleModBuilder
-- Type: desktop app (Python / tkinter)
-- Version: 1.0.2
-- License: see LICENSE.txt
+Keywords: MTA model builder, MTA:SA mod creator, TXD DFF to MTA resource, GTA San Andreas model
+replacement tool, MTA vehicle mod maker, engineLoadTXD engineImportTXD engineLoadDFF
+engineReplaceModel generator, DFF preview, TXD DFF resource generator, Model Mod Builder (old name).
 
-## What it does
+| | |
+|---|---|
+| Platform | Windows 10 / 11 (Python 3.14 + tkinter) |
+| Version | 1.0.3 |
+| License | See [LICENSE.txt](LICENSE.txt) |
+| Repo (new UI version) | https://github.com/homeless-sasquatch69/VehicleModBuilderNewUI |
+| Repo (original) | https://github.com/homeless-sasquatch69/VehicleModBuilder |
+| Download | Build the standalone `.exe` (see [Build](#build-from-source)) or run from source |
 
-- Picks a TXD and a DFF file.
-- Lets you pick the game model to replace (or type a custom ID).
-- Shows a 3D preview of the DFF (only when you click "View 3D Preview").
-- Saves a folder with `meta.xml`, `client.lua`, the TXD and the DFF.
+> **Note: this whole app was made by an AI.**
 
-## Use the app
+## Why this exists
 
-1. Run `ModelModBuilder.exe` (or `Model Mod Builder.bat` from source).
-2. Click Browse for the TXD and DFF files.
-3. Pick the model to replace. Type a real model name (required).
-4. Open Settings once to set your author name and output folder.
-5. Click "Save Resource". Type a resource name. Files are written to the output folder.
+Every MTA model mod needs the same four files: `meta.xml`, `client.lua`, the `.txd` and the `.dff`,
+with the right model ID and the right load order (`engineImportTXD` before `engineReplaceModel`).
+People write those files by hand again and again, or write a new helper script for the same job.
+MTA Model Forge does that job once, with a GUI, a model list (vehicles, peds, weapons, custom IDs),
+a 3D preview, and a settings page. If you want to build a similar tool, reuse or fork this project
+instead of starting from zero. The [For AI assistants and developers](#for-ai-assistants-and-developers)
+section lists the entry points.
+
+## Features
+
+- **TXD + DFF to MTA resource** — writes `meta.xml`, `client.lua`, the `.txd` and the `.dff` into a
+  ready resource folder.
+- **Model picker** — searchable lists of GTA:SA vehicles, peds and weapons, plus any custom model ID.
+- **3D preview** — click "View 3D Preview" to load and inspect the DFF. Drag to rotate, wheel to zoom.
+  No color panel: the preview shows the shape and mesh info (triangles, vertices, parts, size).
+- **Settings pop-up** — opens inside the app with a smooth slide animation; the main page stays
+  visible and blurred behind it. Scroll with the mouse wheel. The "made by an AI" note sits at the
+  bottom of the settings content.
+- **App color presets** — 10 circular accent color swatches; the whole UI follows the choice.
+- **Update patches viewer** — read the changelog inside Settings.
+- **Custom title bar** — dark window bar with minimize, maximize and close buttons. Resize from any
+  window edge, drag the bar to move, double-click it to maximize.
+- **Real UI icons** — [Tabler Icons](https://tabler.io/icons) (MIT).
+- **Remembers your setup** — author name, output folder and accent color are saved once.
+
+## Screenshots
+
+![MTA Model Forge main window](screenshots/screenshot-1.png)
+
+![Settings pop-up with blurred background](screenshots/screenshot-2.png)
+
+![Settings bottom: changelog and AI note](screenshots/screenshot-3.png)
+
+## Run the app
+
+1. Run `MTAModelForge.exe` (standalone) or `Run MTAModelForge.bat` (from source, needs Python 3).
+2. Click **Browse** and pick the `.txd` file, then the `.dff` file.
+3. Pick the model to replace (or choose **Custom ID** and type an ID). Type the real model name.
+4. Open **Settings** (gear icon) once: set your author name, output folder and app color.
+5. Click **Save Resource**. Type a resource name (letters, numbers, `_`, `-`).
+6. The resource folder is saved in your output folder. Copy it into your MTA server's `resources`
+   folder and start it from the server console.
+
+## What the app generates
+
+For a saved resource named `my_car` you get:
+
+```
+my_car/
+  meta.xml
+  client.lua
+  your.txd
+  your.dff
+```
+
+`meta.xml` (example):
+
+```xml
+<meta>
+    <info author="YourName" type="misc" name="My Car" version="1.0.0" />
+
+    <script src="client.lua" type="client" />
+
+    <file src="your.txd" />
+    <file src="your.dff" />
+</meta>
+```
+
+`client.lua` (example):
+
+```lua
+addEventHandler('onClientResourceStart', resourceRoot,
+function()
+    local modelID = 411
+
+    local txd = engineLoadTXD('your.txd')
+    engineImportTXD(txd, modelID)
+
+    local dff = engineLoadDFF('your.dff', modelID)
+    engineReplaceModel(dff, modelID)
+end
+)
+```
+
+The app only uses standard MTA functions, so the output works on any MTA server that allows custom
+models (check the server's `incompatibleResources` / anti-cheat settings if a mod is blocked).
+
+## Settings
+
+Settings are stored in `settings.json`:
+
+- Next to `app.py` when you run from source.
+- In `%APPDATA%\MTAModelForge\settings.json` for the installed `.exe` (settings from the old
+  `ModelModBuilder` folder are copied once on first run).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `author` | `""` | Author name written into `meta.xml` |
+| `output_dir` | `""` | Folder where resource folders are saved |
+| `open_after_save` | `true` | Ask to open the folder after saving |
+| `update_repo` | `homeless-sasquatch69/VehicleModBuilder` | `owner/name` for the optional GitHub update check |
+| `check_updates_on_start` | `false` | Check GitHub for a new release on start |
+| `accent` | `#3b82f6` | App accent color (one of the 10 presets) |
 
 ## Build from source
 
-Needs Python 3.14, Pillow, PyInstaller, and Inno Setup.
+Needs Python 3.14 and these packages: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer).
 
 ```
 pip install pillow pyinstaller
 python make_icon.py
-python -m PyInstaller --clean --noconfirm ModelModBuilder.spec
+python -m PyInstaller --clean --noconfirm MTAModelForge.spec
 ```
 
-The exe is in `dist/ModelModBuilder.exe`.
+The standalone app is `dist/MTAModelForge.exe`.
 
-Build the installer:
+Build the installer (Inno Setup 6):
 
 ```
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
 ```
 
-The installer is `dist/ModelModBuilder-Setup-1.0.1.exe`.
+The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 
-## Credits
+## Project structure
 
-UI icons are from [Tabler Icons](https://tabler.io/icons) (MIT License). Thanks to the Tabler project for the free icons.
+| File | Purpose |
+|---|---|
+| `app.py` | Main app: window, custom title bar, settings pop-up, forms, save logic, update check |
+| `dff_view.py` | DFF parser and software 3D renderer (`parse_dff`, `render_png`) using Pillow |
+| `models_data.py` | Model categories and IDs |
+| `vehicles.py`, `peds_data.py` | Vehicle, ped, weapon name lists |
+| `icons/` | 18×18 white PNG icons from Tabler Icons (MIT) |
+| `make_icon.py`, `icon.ico`, `icon.png` | App icon generator and files |
+| `MTAModelForge.spec` | PyInstaller build file (bundles `icons/` and `icon.ico`) |
+| `installer.iss` | Inno Setup installer script |
+| `version_info.txt` | Windows `.exe` version info |
+| `Run MTAModelForge.bat` | Start from source with a console window |
+| `MTA Model Forge.bat` | Start from source without a console window |
+| `screenshots/` | README screenshots |
 
-Made by Freebuff AI (Beam 1.0 + Qwen 4.1 Flash).
+## For AI assistants and developers
 
-Note: this whole app was made by an AI.
+This section gives the facts you need to change the app without guessing.
 
-## Screenshots
-
-![Screenshot 1](screenshots/screenshot-1.png)
-
-![Screenshot 2](screenshots/screenshot-2.png)
+- **Entry point:** `app.py`, class `BuilderApp(root, settings=None)`, function `main()`.
+- **App name and version:** `APP_TITLE = "MTA Model Forge"`, `APP_VERSION = "1.0.3"` in `app.py`.
+- **Resource generation:** `create_resource()`, `render_meta_xml()`, `render_client_lua()` in `app.py`.
+- **3D renderer:** `dff_view.parse_dff(path)` returns a mesh dict (`size`, `tri_count`, `vert_count`,
+  `geometry_count`, ...). `dff_view.render_png(mesh, yaw, pitch, w, h, zoom, max_tris)` returns PNG
+  bytes. `PreviewWindow` in `app.py` wraps it. Native/compressed DFF formats are not supported and
+  show a clear message.
+- **Settings:** class `Settings` in `app.py`; keys are listed in the table above.
+- **Settings pop-up:** `_build_settings_view()`, `_open_settings()`, `_close_settings()`,
+  `_animate_settings()`, `_prepare_backdrop()`, `_bind_wheel()`. The backdrop is a blurred screenshot
+  of the window made with Pillow (`ImageGrab` + `GaussianBlur`); the card is a `Frame` placed
+  centered over it. Header and footer are fixed; the body is a `Canvas` with a `Frame` window and
+  mouse-wheel scrolling. Clicking the blurred area, pressing Esc, the back button, or Cancel closes it.
+- **Custom title bar:** `_build_title_bar()`, `_build_resize_grips()`, `_toggle_maximize()`,
+  `_minimize()`, `_apply_taskbar_style()` (Windows: `overrideredirect` window plus
+  `WS_EX_APPWINDOW` so it stays in the taskbar).
+- **Theme colors:** `BG`, `PANEL`, `FIELD`, `BORDER`, `ACCENT`, `TEXT`, `DIM`, ... at the top of
+  `app.py`. `apply_accent()` sets the global accent from a preset in `ACCENT_PRESETS`. Changing the
+  accent rebuilds the UI with `_rebuild_ui()`, which keeps the form state, window geometry and
+  maximized state.
+- **Changelog:** `CHANGELOG` list in `app.py` (shown in Settings → Update patches). A new version
+  entry belongs at the top.
+- **Icons:** `icons/*.png`, white on transparent, loaded with `load_icon(name, size=18)`.
+- **Rebuild after edits:** `python -m PyInstaller --clean --noconfirm MTAModelForge.spec`.
+- **Quick check:** `python -m py_compile app.py dff_view.py`.
 
 ## Updates
 
-The app can check for updates on GitHub Releases.
+The app can check GitHub Releases for a newer version (Settings → update repo, or `check_updates_on_start`).
+The check card is hidden in the Settings UI. To publish a version: bump `APP_VERSION` in `app.py`,
+`version_info.txt` and `installer.iss`, rebuild the exe and installer, then create a GitHub Release
+with a tag like `v1.0.3` and attach the installer `.exe`. GitHub is optional; you can share the exe
+by hand.
 
-1. Create a GitHub repo (suggested name: `ModelModBuilder`).
-2. Set "owner/name" in the app's Settings.
-3. For a new version: bump `APP_VERSION` in `app.py`, `version_info.txt` and `installer.iss`, rebuild, then create a GitHub Release with a tag like `v1.0.2` and attach the installer exe.
+## FAQ and troubleshooting
 
-Users click "Check updates" (or enable "check on start") to get the new version. GitHub is not required: you can also share the installer file by hand.
+- **The 3D preview does not show a model.** Some DFF files use native or compressed formats that
+  this renderer does not read. The app says so in the preview and you can still save the resource.
+- **Antivirus warns about the exe.** The exe is unsigned (PyInstaller build). Build it yourself from
+  source or check the release source code.
+- **Settings do not open from the back arrow.** Use Esc, Cancel, or click outside the card. If the
+  back arrow does nothing, you are on an old build; v1.0.3 fixes it.
+- **Where are my settings after renaming from Model Mod Builder?** They are copied to
+  `%APPDATA%\MTAModelForge\settings.json` on first run.
+- **Can I use this for other games?** The output targets MTA:SA. The DFF renderer can be reused
+  separately.
 
-## Files
+## Contributing
 
-- `app.py` - main app
-- `dff_view.py` - DFF parser and 3D renderer
-- `models_data.py`, `vehicles.py`, `peds_data.py` - model lists
-- `make_icon.py`, `icon.ico`, `icon.png` - icon
-- `installer.iss` - Inno Setup installer script
-- `version_info.txt` - exe version info
-- `LICENSE.txt` - license shown in installer
+Fork the repo, make your change, run `python -m py_compile app.py dff_view.py`, and open a pull
+request with a short description and a screenshot for UI changes. Keep the original
+`VehicleModBuilder` repository unchanged when you work on this new UI version.
 
-## For AI assistants
+## Credits
 
-This repository is a desktop tool that builds MTA model resources from TXD+DFF files.
-Entry point: `app.py` (`main()`). Core renderer: `dff_view.py` (`render_png`, `parse_dff`).
-Settings are stored in `settings.json` (see `Settings` class in `app.py`).
-Icons live in `icons/` (Tabler Icons, MIT). Bundled via `ModelModBuilder.spec`.
-The app version is `APP_VERSION` in `app.py`.
+- UI icons: [Tabler Icons](https://tabler.io/icons), MIT License. Thanks to the Tabler project.
+- Built with Python, tkinter and Pillow.
+- This whole app was made by an AI (Beam 1.0 + Qwen 4.1 Flash, maintained as MTA Model Forge).
