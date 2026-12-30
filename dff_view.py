@@ -242,6 +242,7 @@ def parse_dff(path):
 
     all_verts = []
     all_tris = []
+    tri_geom = []
     tri_count = 0
 
     world = _compute_world_matrices(frames) if frames else []
@@ -262,15 +263,22 @@ def parse_dff(path):
                         m10 * x + m11 * y + m12 * z + m13,
                         m20 * x + m21 * y + m22 * z + m23,
                     ))
+            _gi = 0
+            for _i, _og in enumerate(ok_geoms):
+                if _og is g:
+                    _gi = _i
+                    break
             for (a, b, c) in g["triangles"]:
                 all_tris.append((base + a, base + b, base + c))
+                tri_geom.append(_gi)
             tri_count += g["tri_count"]
     else:
-        for g in used:
+        for _ui, g in enumerate(used):
             base = len(all_verts)
             all_verts.extend(g["vertices"])
             for (a, b, c) in g["triangles"]:
                 all_tris.append((base + a, base + b, base + c))
+                tri_geom.append(_ui)
             tri_count += g["tri_count"]
 
     if not all_tris:
@@ -280,7 +288,8 @@ def parse_dff(path):
     index_map = {}
     verts = []
     compact_tris = []
-    for tri in all_tris:
+    compact_tri_geom = []
+    for _ti, tri in enumerate(all_tris):
         nt = []
         for idx in tri:
             ni = index_map.get(idx)
@@ -290,6 +299,7 @@ def parse_dff(path):
                 verts.append(all_verts[idx])
             nt.append(ni)
         compact_tris.append((nt[0], nt[1], nt[2]))
+        compact_tri_geom.append(tri_geom[_ti] if _ti < len(tri_geom) else 0)
 
     min_x = min(v[0] for v in verts)
     max_x = max(v[0] for v in verts)
@@ -318,11 +328,14 @@ def parse_dff(path):
         scored.append((_tri_area(norm_verts[a], norm_verts[b], norm_verts[c]), i))
     scored.sort(key=lambda s: s[0], reverse=True)
     sorted_tris = [compact_tris[i] for _a, i in scored]
+    sorted_indices = [i for _a, i in scored]
 
     return {
         "vertices": norm_verts,
         "triangles": compact_tris,
         "sorted_tris": sorted_tris,
+        "sorted_indices": sorted_indices,
+        "tri_geom": compact_tri_geom,
         "tri_count": tri_count,
         "vert_count": len(verts),
         "size": (sx, sy, sz),
@@ -405,8 +418,26 @@ def _png_bytes(width, height, buf):
             + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
 
 
+def _norm_color(c):
+    if isinstance(c, str):
+        h = c.strip().lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        if len(h) != 6:
+            return BASE_COLOR
+        try:
+            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        except ValueError:
+            return BASE_COLOR
+    if isinstance(c, (tuple, list)):
+        r, g, b = (list(c) + [0, 0, 0])[:3]
+        return (max(0, min(255, int(r))), max(0, min(255, int(g))),
+                max(0, min(255, int(b))))
+    return BASE_COLOR
+
+
 def render_png(mesh, yaw, pitch, width, height, zoom=1.0,
-               max_tris=MAX_PREVIEW_TRIS):
+               max_tris=MAX_PREVIEW_TRIS, colors=None):
     """Render the mesh to PNG bytes (z-buffer, flat shading)."""
     width = max(16, int(width))
     height = max(16, int(height))
@@ -416,9 +447,19 @@ def render_png(mesh, yaw, pitch, width, height, zoom=1.0,
 
     zbuf = [-1e9] * (width * height)
     verts = mesh["vertices"]
-    tris = mesh.get("sorted_tris") or mesh["triangles"]
-    if max_tris and len(tris) > max_tris:
-        tris = tris[:max_tris]
+    if colors:
+        color_list = [_norm_color(c) for c in colors]
+    else:
+        color_list = [BASE_COLOR]
+    if not color_list:
+        color_list = [BASE_COLOR]
+    tri_list = mesh["triangles"]
+    tri_geom = mesh.get("tri_geom") or [0] * len(tri_list)
+    order = mesh.get("sorted_indices")
+    if order is None:
+        order = list(range(len(tri_list)))
+    if max_tris and len(order) > max_tris:
+        order = order[:max_tris]
 
     cy_, sy_ = math.cos(yaw), math.sin(yaw)
     cp, sp = math.cos(pitch), math.sin(pitch)
@@ -445,9 +486,12 @@ def render_png(mesh, yaw, pitch, width, height, zoom=1.0,
     vzv = [0.0] * nv
     done = [False] * nv
 
-    br, bgc, bb = BASE_COLOR
     total = width * height
-    for (a, b, c) in tris:
+    for _ti in order:
+        a, b, c = tri_list[_ti]
+        _gi = tri_geom[_ti] if _ti < len(tri_geom) else 0
+        _ci = _gi % len(color_list)
+        br, bgc, bb = color_list[_ci]
         for idx in (a, b, c):
             if not done[idx]:
                 done[idx] = True

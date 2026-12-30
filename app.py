@@ -212,6 +212,18 @@ def flat_entry(parent, textvariable, width=20, font=None):
     return e
 
 
+def hex_to_rgb(h):
+    h = (h or "").strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) != 6:
+        return (96, 165, 250)
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return (96, 165, 250)
+
+
 def round_rect(canvas, x1, y1, x2, y2, r, **kw):
     pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
@@ -223,9 +235,10 @@ def round_rect(canvas, x1, y1, x2, y2, r, **kw):
 # 3D Preview window (opened on demand)
 # ---------------------------------------------------------------------------
 class PreviewWindow:
-    def __init__(self, app, dff_path):
+    def __init__(self, app, dff_path, vehicle_mode=False):
         self.app = app
         self.path = dff_path
+        self.vehicle_mode = bool(vehicle_mode)
         self.mesh = None
         self.yaw = -0.75
         self.pitch = 0.32
@@ -234,6 +247,15 @@ class PreviewWindow:
         self._drag = None
         self._pending = None
         self._csize = (480, 420)
+
+        # Vehicle color slots (up to 4, like MTA)
+        self.max_slots = 4 if self.vehicle_mode else 1
+        self.color_slots = self.max_slots
+        self.slot_hex = [tk.StringVar(value="#60a5fa") for _ in range(4)]
+        self.slot_dark = [tk.DoubleVar(value=0.0) for _ in range(4)]
+        self.active_slot = 0
+        self.slot_widgets = []
+        self._color_debounce = None
 
         win = tk.Toplevel(app.root)
         self.win = win
@@ -266,6 +288,9 @@ class PreviewWindow:
         self.canvas.bind("<B1-Motion>", self._on_drag_move)
         self.canvas.bind("<ButtonRelease-1>", self._on_drag_end)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
+
+        # ---- Color panel (MTA-style vehicle colors) ----
+        self._build_color_panel(win)
 
         bar = tk.Frame(win, bg=BG)
         bar.pack(fill="x", padx=22, pady=(12, 16))
@@ -317,6 +342,191 @@ class PreviewWindow:
         )
         self._schedule("full", 30)
 
+    # ---------------- color panel ----------------
+    def _build_color_panel(self, win):
+        panel = tk.Frame(win, bg=PANEL, highlightthickness=1,
+                         highlightbackground=BORDER)
+        panel.pack(fill="x", padx=22, pady=(0, 8))
+
+        head = tk.Frame(panel, bg=PANEL)
+        head.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(head, text="VEHICLE COLORS", bg=PANEL, fg=TEXT,
+                 font=(FONT_BOLD, 9)).pack(side="left")
+        tk.Label(head, text="MTA-style color slots. Unused slots are grayed out.",
+                 bg=PANEL, fg=DIM, font=(FONT, 8)).pack(side="left", padx=(10, 0))
+
+        slots_row = tk.Frame(panel, bg=PANEL)
+        slots_row.pack(fill="x", padx=12, pady=(0, 6))
+        tk.Label(slots_row, text="Color slots", bg=PANEL, fg=DIM,
+                 font=(FONT, 9)).pack(side="left")
+        values = [str(n) for n in (1, 2, 3, 4) if n <= self.max_slots]
+        if not values:
+            values = ["1"]
+        self.slots_var = tk.StringVar(value=str(self.color_slots))
+        box = ttk.Combobox(slots_row, textvariable=self.slots_var,
+                           state="readonly", values=values, width=5,
+                           font=(FONT, 9))
+        box.pack(side="left", padx=(8, 12))
+        box.bind("<<ComboboxSelected>>", lambda _e: self._on_slots_change())
+
+        palette_btn = self.app._btn(slots_row, "Palette", self._open_palette,
+                                    kind="outline", padx=10, pady=3,
+                                    font=(FONT, 8))
+        palette_btn.pack(side="right")
+        self.app._btn(slots_row, "Reset colors", self._reset_colors,
+                      kind="ghost", padx=10, pady=3, font=(FONT, 8)).pack(side="right", padx=(0, 6))
+
+        self.slots_frame = tk.Frame(panel, bg=PANEL)
+        self.slots_frame.pack(fill="x", padx=12, pady=(0, 8))
+        for i in range(4):
+            self._make_slot(self.slots_frame, i)
+
+        self._apply_slot_state()
+        self._bind_color_traces()
+
+    def _make_slot(self, parent, i):
+        col = tk.Frame(parent, bg=FIELD, highlightthickness=1,
+                       highlightbackground=BORDER, padx=8, pady=6)
+        col.grid(row=0, column=i, padx=4, pady=2, sticky="nsew")
+        parent.columnconfigure(i, weight=1)
+
+        tk.Label(col, text=f"Color {i + 1}", bg=FIELD, fg=DIM,
+                 font=(FONT, 8)).pack(anchor="w")
+
+        swatch = tk.Button(col, text="", bg=self.slot_hex[i].get(),
+                           width=4, height=1, relief="flat", bd=0,
+                           highlightthickness=1, highlightbackground=BORDER,
+                           cursor="hand2",
+                           command=lambda idx=i: self._pick_slot(idx))
+        swatch.pack(anchor="w", pady=(2, 4))
+
+        entry = flat_entry(col, self.slot_hex[i], width=9, font=(FONT, 9))
+        entry.pack(fill="x", pady=(0, 4))
+
+        tk.Label(col, text="Darken", bg=FIELD, fg=DIM, font=(FONT, 8)).pack(anchor="w")
+        scale = tk.Scale(col, from_=0, to=70, orient="horizontal",
+                         variable=self.slot_dark[i], showvalue=False,
+                         bg=FIELD, fg=TEXT, troughcolor=BORDER,
+                         highlightthickness=0, bd=0, length=120,
+                         command=lambda _v: self._schedule_color())
+        scale.pack(fill="x")
+
+        self.slot_widgets.append({
+            "frame": col, "swatch": swatch, "entry": entry, "scale": scale,
+        })
+
+    def _pick_slot(self, idx):
+        self.active_slot = idx
+        try:
+            import tkinter.colorchooser as cc
+            color = cc.askcolor(color=self.slot_hex[idx].get(),
+                                parent=self.win, title=f"Pick color {idx + 1}")
+            if color and color[1]:
+                self.slot_hex[idx].set(color[1])
+        except Exception:
+            pass
+        self._schedule_color()
+
+    def _apply_slot_state(self):
+        n = self.color_slots
+        for i, w in enumerate(self.slot_widgets):
+            enabled = i < n
+            state = "normal" if enabled else "disabled"
+            try:
+                w["swatch"].configure(state=state,
+                                      bg=(self.slot_hex[i].get() if enabled else "#2a3444"))
+                w["entry"].configure(state=state)
+                w["scale"].configure(state=state)
+                w["frame"].configure(bg=(FIELD if enabled else "#1a2230"))
+            except tk.TclError:
+                pass
+
+    def _bind_color_traces(self):
+        for i in range(4):
+            self.slot_hex[i].trace_add("write", lambda *_: self._on_hex_change())
+
+    def _on_hex_change(self):
+        # update swatches
+        for i, w in enumerate(self.slot_widgets):
+            try:
+                w["swatch"].configure(bg=self.slot_hex[i].get())
+            except tk.TclError:
+                pass
+        self._schedule_color()
+
+    def _on_slots_change(self):
+        try:
+            self.color_slots = int(self.slots_var.get())
+        except ValueError:
+            self.color_slots = 1
+        self._apply_slot_state()
+        self._schedule_color()
+
+    def _reset_colors(self):
+        for i in range(4):
+            self.slot_hex[i].set("#60a5fa")
+            self.slot_dark[i].set(0.0)
+        self._schedule_color()
+
+    def _open_palette(self):
+        # Build a quick palette popup
+        win = tk.Toplevel(self.win)
+        win.title("Color palette")
+        win.configure(bg=BG)
+        win.transient(self.win)
+        win.grab_set()
+        presets = ["#000000", "#FFFFFF", "#808080", "#C0C0C0", "#FF0000",
+                   "#800000", "#FF4500", "#FF8C00", "#FFD700", "#FFFF00",
+                   "#00FF00", "#008000", "#32CD32", "#00FFFF", "#008080",
+                   "#0000FF", "#000080", "#1E90FF", "#FF00FF", "#800080",
+                   "#DDA0DD", "#FF69B4", "#A52A2A", "#8B4513", "#DEB887",
+                   "#D2B48C", "#F5DEB3", "#2F4F4F", "#708090", "#B0C4DE"]
+        frame = tk.Frame(win, bg=BG)
+        frame.pack(padx=12, pady=12)
+        for idx, col in enumerate(presets):
+            r, c = divmod(idx, 8)
+            b = tk.Button(frame, bg=col, width=3, height=1, relief="flat", bd=0,
+                          highlightthickness=1, highlightbackground=BORDER,
+                          cursor="hand2",
+                          command=lambda cc=col: self._apply_palette(cc, win))
+            b.grid(row=r, column=c, padx=2, pady=2)
+        self.app._btn(win, "Close", win.destroy, kind="ghost", padx=12, pady=6,
+                      font=(FONT, 9)).pack(pady=(0, 10))
+
+    def _apply_palette(self, color, win):
+        idx = self.active_slot
+        if idx >= self.color_slots:
+            idx = 0
+        self.slot_hex[idx].set(color)
+        try:
+            win.destroy()
+        except tk.TclError:
+            pass
+        self._schedule_color()
+
+    def _current_colors(self):
+        n = self.color_slots
+        out = []
+        for i in range(n):
+            try:
+                rgb = hex_to_rgb(self.slot_hex[i].get())
+            except Exception:
+                rgb = (96, 165, 250)
+            d = (self.slot_dark[i].get() or 0.0) / 100.0
+            out.append((int(rgb[0] * (1 - d)), int(rgb[1] * (1 - d)),
+                        int(rgb[2] * (1 - d))))
+        if not out:
+            out = [(96, 165, 250)]
+        return out
+
+    def _schedule_color(self):
+        if self._color_debounce is not None:
+            try:
+                self.win.after_cancel(self._color_debounce)
+            except tk.TclError:
+                pass
+        self._color_debounce = self.win.after(80, lambda: self._do_render("full"))
+
     # ---------------- rendering ----------------
     def _schedule(self, kind, delay):
         if not self.win.winfo_exists():
@@ -344,7 +554,7 @@ class PreviewWindow:
             w, h = cw, ch
             ntri = dff_view.MAX_PREVIEW_TRIS
         png = dff_view.render_png(self.mesh, self.yaw, self.pitch, w, h,
-                                  self.zoom, ntri)
+                                  self.zoom, ntri, colors=self._current_colors())
         photo = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
         if scale > 1:
             photo = photo.zoom(scale, scale)
@@ -838,7 +1048,8 @@ class BuilderApp:
                 pass
         self._set_status("Reading the model for the preview...")
         self.root.update_idletasks()
-        self._preview = PreviewWindow(self, self.dff_path)
+        is_vehicle = (self.type_var.get() == md.CATEGORY_VEHICLES)
+        self._preview = PreviewWindow(self, self.dff_path, vehicle_mode=is_vehicle)
         self._set_status(f"Preview open: {os.path.basename(self.dff_path)}")
 
     def _set_status(self, text, color=None):
