@@ -202,7 +202,7 @@ class Settings:
         "author": "",
         "output_dir": "",
         "open_after_save": True,
-        "update_repo": "homeless-sasquatch69/VehicleModBuilder",
+        "update_repo": "homeless-sasquatch69/MTAModelForge",
         "check_updates_on_start": False,
         "accent": "#3b82f6",
     }

@@ -14,8 +14,8 @@ engineReplaceModel generator, DFF preview, TXD DFF resource generator, Model Mod
 | Platform | Windows 10 / 11 (Python 3.14 + tkinter) |
 | Version | 1.0.3 |
 | License | See [LICENSE.txt](LICENSE.txt) |
-| Repo (new UI version) | https://github.com/homeless-sasquatch69/VehicleModBuilderNewUI |
-| Repo (original) | https://github.com/homeless-sasquatch69/VehicleModBuilder |
+| Repo | https://github.com/homeless-sasquatch69/MTAModelForge |
+| Old repo name | `VehicleModBuilder` (GitHub redirects the old links) |
 | Download | Build the standalone `.exe` (see [Build](#build-from-source)) or run from source |
 
 > **Note: this whole app was made by an AI.**
@@ -134,7 +134,7 @@ Settings are stored in `settings.json`:
 | `author` | `""` | Author name written into `meta.xml` |
 | `output_dir` | `""` | Folder where resource folders are saved |
 | `open_after_save` | `true` | Ask to open the folder after saving |
-| `update_repo` | `homeless-sasquatch69/VehicleModBuilder` | `owner/name` for the optional GitHub update check |
+| `update_repo` | `homeless-sasquatch69/MTAModelForge` | `owner/name` for the optional GitHub update check |
 | `check_updates_on_start` | `false` | Check GitHub for a new release on start |
 | `accent` | `#3b82f6` | App accent color (one of the 10 presets) |
 
@@ -209,11 +209,11 @@ This section gives the facts you need to change the app without guessing.
 
 ## Updates
 
-The app can check GitHub Releases for a newer version (Settings → update repo, or `check_updates_on_start`).
-The check card is hidden in the Settings UI. To publish a version: bump `APP_VERSION` in `app.py`,
-`version_info.txt` and `installer.iss`, rebuild the exe and installer, then create a GitHub Release
-with a tag like `v1.0.3` and attach the installer `.exe`. GitHub is optional; you can share the exe
-by hand.
+The app checks GitHub Releases of `homeless-sasquatch69/MTAModelForge` (`GET /repos/<repo>/releases/latest`) when
+`check_updates_on_start` is on. The check card is hidden in the Settings UI. To publish a version: bump
+`APP_VERSION` in `app.py`, `version_info.txt` and `installer.iss`, rebuild the exe (and the installer
+with Inno Setup 6, if you have it), then create a GitHub Release with a tag like `v1.0.3`, write the
+notes, and attach the `.exe`. GitHub is optional; you can share the exe by hand.
 
 ## FAQ and troubleshooting
 
@@ -231,8 +231,8 @@ by hand.
 ## Contributing
 
 Fork the repo, make your change, run `python -m py_compile app.py dff_view.py`, and open a pull
-request with a short description and a screenshot for UI changes. Keep the original
-`VehicleModBuilder` repository unchanged when you work on this new UI version.
+request with a short description and a screenshot for UI changes. Bug reports and ideas are welcome
+in GitHub Issues.
 
 ## Credits
 
