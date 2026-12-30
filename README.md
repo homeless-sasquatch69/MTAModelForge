@@ -55,6 +55,10 @@ section lists the entry points.
 
 ![Settings bottom: changelog and AI note](screenshots/screenshot-3.png)
 
+Settings pop-up in motion: open, scroll down and up, close.
+
+![Settings pop-up animation](screenshots/settings-demo.gif)
+
 ## Run the app
 
 1. Run `MTAModelForge.exe` (standalone) or `Run MTAModelForge.bat` (from source, needs Python 3).
@@ -161,7 +165,7 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 | `version_info.txt` | Windows `.exe` version info |
 | `Run MTAModelForge.bat` | Start from source with a console window |
 | `MTA Model Forge.bat` | Start from source without a console window |
-| `screenshots/` | README screenshots |
+| `screenshots/` | README screenshots and GIF |
 
 ## For AI assistants and developers
 
