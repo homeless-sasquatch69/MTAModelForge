@@ -136,16 +136,26 @@ def render_meta_xml(author, mod_name, txd_name, dff_name):
 
 
 def render_client_lua(model_id, txd_name, dff_name):
+    txd = lua_escape(txd_name)
+    dff = lua_escape(dff_name)
     return (
         "addEventHandler('onClientResourceStart', resourceRoot,\n"
         "function()\n"
         f"    local modelID = {int(model_id)}\n"
         "\n"
-        f"    local txd = engineLoadTXD('{lua_escape(txd_name)}')\n"
-        "    engineImportTXD(txd, modelID)\n"
+        f"    local txd = engineLoadTXD('{txd}')\n"
+        "    if txd then\n"
+        "        engineImportTXD(txd, modelID)\n"
+        "    else\n"
+        f"        outputDebugString('MTA Model Forge: failed to load TXD: {txd}', 1)\n"
+        "    end\n"
         "\n"
-        f"    local dff = engineLoadDFF('{lua_escape(dff_name)}', modelID)\n"
-        "    engineReplaceModel(dff, modelID)\n"
+        f"    local dff = engineLoadDFF('{dff}', modelID)\n"
+        "    if dff then\n"
+        "        engineReplaceModel(dff, modelID)\n"
+        "    else\n"
+        f"        outputDebugString('MTA Model Forge: failed to load DFF: {dff}', 1)\n"
+        "    end\n"
         "end\n"
         ")\n"
     )
@@ -1580,7 +1590,21 @@ class BuilderApp:
                        activeforeground=TEXT, highlightthickness=0, bd=0,
                        font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(4, 0))
 
-        # (Update check hidden; update patches viewer kept below.)
+        # ---- Update check card ----
+        card2, b2 = self._card(body, "UPDATE CHECK", "optional")
+        card2.pack(fill="x", pady=(0, 14))
+        tk.Checkbutton(b2, text="Check GitHub for a new release on start",
+                       variable=self.s_auto, bg=PANEL, fg=TEXT,
+                       selectcolor=FIELD, activebackground=PANEL,
+                       activeforeground=TEXT, highlightthickness=0, bd=0,
+                       font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(4, 8))
+        tk.Label(b2, text="Update repo (owner/name)", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w")
+        e3 = flat_entry(b2, self.s_repo, width=40)
+        e3.pack(fill="x", pady=(4, 6))
+        tk.Label(b2, text="Reads GitHub Releases (latest release). Keep the default unless you fork the app.",
+                 bg=PANEL, fg=DIM, font=(FONT, 9), justify="left", anchor="w",
+                 wraplength=430).pack(fill="x")
 
         # ---- Appearance section ----
         self._settings_section(body, "APPEARANCE")

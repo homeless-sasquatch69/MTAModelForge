@@ -110,13 +110,23 @@ function()
     local modelID = 411
 
     local txd = engineLoadTXD('your.txd')
-    engineImportTXD(txd, modelID)
+    if txd then
+        engineImportTXD(txd, modelID)
+    else
+        outputDebugString('MTA Model Forge: failed to load TXD: your.txd', 1)
+    end
 
     local dff = engineLoadDFF('your.dff', modelID)
-    engineReplaceModel(dff, modelID)
+    if dff then
+        engineReplaceModel(dff, modelID)
+    else
+        outputDebugString('MTA Model Forge: failed to load DFF: your.dff', 1)
+    end
 end
 )
 ```
+
+If a file fails to load, the resource still starts and the message shows in MTA debugscript.
 
 The app only uses standard MTA functions, so the output works on any MTA server that allows custom
 models (check the server's `incompatibleResources` / anti-cheat settings if a mod is blocked).
@@ -140,10 +150,10 @@ Settings are stored in `settings.json`:
 
 ## Build from source
 
-Needs Python 3.14 and these packages: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer).
+Needs Python 3.14 and the packages in `requirements.txt`: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer).
 
 ```
-pip install pillow pyinstaller
+pip install -r requirements.txt
 python make_icon.py
 python -m PyInstaller --clean --noconfirm MTAModelForge.spec
 ```
@@ -171,6 +181,7 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 | `MTAModelForge.spec` | PyInstaller build file (bundles `icons/` and `icon.ico`) |
 | `installer.iss` | Inno Setup installer script |
 | `version_info.txt` | Windows `.exe` version info |
+| `requirements.txt` | Python packages needed to run and build (`pillow`, `pyinstaller`) |
 | `Run MTAModelForge.bat` | Start from source with a console window |
 | `MTA Model Forge.bat` | Start from source without a console window |
 | `screenshots/` | README screenshots and GIF |
@@ -210,7 +221,8 @@ This section gives the facts you need to change the app without guessing.
 ## Updates
 
 The app checks GitHub Releases of `homeless-sasquatch69/MTAModelForge` (`GET /repos/<repo>/releases/latest`) when
-`check_updates_on_start` is on. The check card is hidden in the Settings UI. To publish a version: bump
+`check_updates_on_start` is on. Turn it on in **Settings → Update check** (the same card shows the
+update repo field). To publish a version: bump
 `APP_VERSION` in `app.py`, `version_info.txt` and `installer.iss`, rebuild the exe (and the installer
 with Inno Setup 6, if you have it), then create a GitHub Release with a tag like `v1.0.3`, write the
 notes, and attach the `.exe`. GitHub is optional; you can share the exe by hand.

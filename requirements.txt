@@ -1,0 +1,6 @@
+# Required for MTA Model Forge
+pillow
+pyinstaller
+
+# Optional: native drag-and-drop support (the app falls back to Browse buttons when missing)
+# tkinterdnd2
