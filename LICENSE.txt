@@ -1,4 +1,4 @@
-MTA Model Forge 1.0.3 (old name: Model Mod Builder)
+MTA Model Forge 2.0.0 (old name: Model Mod Builder)
 
 This app is free to use, copy and share.
 It is made for MTA:SA model mods (vehicles, peds, weapons and custom IDs).
@@ -7,9 +7,10 @@ This software comes as it is, with no warranty.
 The author is not responsible for any damage or data loss caused by its use.
 
 What the app does:
-- Reads .txd and .dff files that you choose.
-- Shows a 3D preview of the .dff model.
-- Writes a new MTA resource folder (meta.xml, client.lua, .txd, .dff).
+- Reads .txd and .dff files (and optional .col files) that you choose.
+- Shows a 3D preview of the .dff model and a texture list for .txd files.
+- Writes a new MTA resource folder (meta.xml, client.lua, .txd, .dff, optional .col).
+- Builds packs, edits existing resources and converts handling.cfg lines.
 
 The app saves its settings in %APPDATA%\MTAModelForge\settings.json.
 Uninstalling removes the program files, the shortcuts and that settings folder.

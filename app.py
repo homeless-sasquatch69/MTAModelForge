@@ -28,13 +28,26 @@ import resource_editor
 import txd_view
 
 APP_TITLE = "MTA Model Forge"
-APP_VERSION = "1.0.3"
+APP_VERSION = "2.0.0"
 SETTINGS_FILE = "settings.json"
 SETTINGS_APP_DIR = "MTAModelForge"
 
 # Update patches (changelog) shown in Settings -> Update patches
 CHANGELOG = [
-    ("1.0.3", "Current version",
+    ("2.0.0", "Current version",
+     "- New left sidebar with five views: Builder, Pack Builder, Resources, TXD Viewer and Handling.\n"
+     "- Builder is now two columns: drop zone with removable file chips, searchable model picker, "
+     "auto-match from the file name, warnings and an inline 3D preview with a Textures tab.\n"
+     "- Options: Export as .zip, cache=\"false\" (anti-rip), optional .col collision and Newmodels output.\n"
+     "- Post-save toast bar with Open Folder and copy buttons for the server start lines.\n"
+     "- Pack Builder: batch TXD / DFF pairs into one resource with one Lua table loop.\n"
+     "- Resources view: open, edit, swap files and re-save an existing resource folder.\n"
+     "- TXD Viewer: texture list with thumbnails, format, size and large-texture warnings.\n"
+     "- Handling converter: handling.cfg line to stats and handling.lua.\n"
+     "- Generated client.lua checks load results and logs failures to debugscript.\n"
+     "- The GitHub update check option is now visible in Settings.\n"
+     "- Added requirements.txt."),
+    ("1.0.3", "Previous update",
      "- Renamed the app to MTA Model Forge.\n"
      "- New dark custom title bar with minimize, maximize and close buttons.\n"
      "- Settings pop-up slides in smoothly at about 60 fps; the main page stays visible and blurred.\n"

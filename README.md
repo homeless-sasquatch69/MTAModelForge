@@ -12,7 +12,7 @@ engineReplaceModel generator, DFF preview, TXD DFF resource generator, Model Mod
 | | |
 |---|---|
 | Platform | Windows 10 / 11 (Python 3.14 + tkinter) |
-| Version | 1.0.3 |
+| Version | 2.0.0 |
 | License | See [LICENSE.txt](LICENSE.txt) |
 | Repo | https://github.com/homeless-sasquatch69/MTAModelForge |
 | Old repo name | `VehicleModBuilder` (GitHub redirects the old links) |
@@ -22,13 +22,27 @@ engineReplaceModel generator, DFF preview, TXD DFF resource generator, Model Mod
 
 ## Why this exists
 
-Every MTA model mod needs the same four files: `meta.xml`, `client.lua`, the `.txd` and the `.dff`,
+Every MTA model mod needs the same files: `meta.xml`, `client.lua`, the `.txd` and the `.dff`,
 with the right model ID and the right load order (`engineImportTXD` before `engineReplaceModel`).
 People write those files by hand again and again, or write a new helper script for the same job.
 MTA Model Forge does that job once, with a GUI, a model list (vehicles, peds, weapons, custom IDs),
 a 3D preview, and a settings page. If you want to build a similar tool, reuse or fork this project
 instead of starting from zero. The [For AI assistants and developers](#for-ai-assistants-and-developers)
 section lists the entry points.
+
+## Sidebar layout (v2.0.0)
+
+The app has a slim left icon sidebar. Click an icon to switch the workspace. Each view is a
+separate frame, so your window size never jumps between views.
+
+| Icon | View | What it does |
+|---|---|---|
+| Clipboard | **Builder** | TXD + DFF to one MTA resource. Drop zone, file chips, model picker, inline 3D preview, Save Resource |
+| Save | **Pack Builder** | Batch mode: many TXD / DFF pairs into one resource with one `meta.xml` and one Lua table loop |
+| History | **Resources** | Open an existing resource folder, swap files, change model IDs, add or remove entries, save |
+| Eye | **TXD Viewer** | Texture list with thumbnails, resolution, format (DXT1 / DXT3 / DXT5 or uncompressed) and size |
+| Refresh | **Handling** | Paste a `handling.cfg` line, read the stats, copy the generated `handling.lua` |
+| Gear (bottom) | **Settings** | Opens the blurred slide-over pop-up: author, output folder, update check, app color, changelog |
 
 ## Features
 
@@ -70,23 +84,13 @@ section lists the entry points.
 
 ## Screenshots
 
-![MTA Model Forge main window](screenshots/screenshot-1.png)
+![MTA Model Forge v2.0.0 Builder with sidebar and inline 3D preview](screenshots/screenshot-1.png)
 
-![Settings pop-up with blurred background](screenshots/screenshot-2.png)
+![Settings pop-up with blurred background and the visible Update check card](screenshots/screenshot-2.png)
 
-![Settings bottom: changelog and AI note](screenshots/screenshot-3.png)
+![TXD Viewer with texture thumbnails](screenshots/screenshot-3.png)
 
-### Features and scrolling
-
-Search the model list, open Settings, scroll through every section and close it with Back.
-
-![Searching the model list and scrolling the Settings pop-up](screenshots/features-demo.gif)
-
-### Theme colors
-
-Pick an app color preset. The whole UI changes at once and the color is saved.
-
-![Changing the app accent color](screenshots/themes-demo.gif)
+![Handling converter with parsed stats and handling.lua preview](screenshots/screenshot-4.png)
 
 ## Run the app
 
@@ -114,6 +118,12 @@ my_car/
   your.txd
   your.dff
 ```
+
+With **Export as .zip** on, the app also writes `my_car.zip` next to the folder. With optional
+`.col` collision on, the `.col` file is copied and loaded with `engineLoadCOL` / `engineReplaceCOL`.
+With `cache="false"` on, the root tag becomes `<meta cache="false">`. With **Newmodels** mode, the
+resource uses `engineRequestModel` to get a free model ID instead of replacing an existing model.
+Pack Builder writes the same files for many models with one Lua table loop.
 
 `meta.xml` (example):
 
@@ -176,7 +186,9 @@ Settings are stored in `settings.json`:
 
 ## Build from source
 
-Needs Python 3.14 and the packages in `requirements.txt`: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer). Optional: `tkinterdnd2` for drag and drop.
+Needs Python 3.14 and the packages in `requirements.txt`: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer).
+`requirements.txt` has `tkinterdnd2` commented out; install it (`pip install tkinterdnd2`) if you
+want native drag and drop. Without it the **Browse files** buttons still work.
 
 ```
 pip install -r requirements.txt
@@ -211,18 +223,25 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 | `MTAModelForge.spec` | PyInstaller build file (bundles `icons/` and `icon.ico`) |
 | `installer.iss` | Inno Setup installer script |
 | `version_info.txt` | Windows `.exe` version info |
-| `requirements.txt` | Python packages needed to run and build (`pillow`, `pyinstaller`) |
+| `requirements.txt` | Python packages needed to run and build (`pillow`, `pyinstaller`; optional `tkinterdnd2`) |
 | `Run MTAModelForge.bat` | Start from source with a console window |
 | `MTA Model Forge.bat` | Start from source without a console window |
-| `screenshots/` | README screenshots and GIF |
+| `screenshots/` | README screenshots (PNG) |
 
 ## For AI assistants and developers
 
 This section gives the facts you need to change the app without guessing.
 
 - **Entry point:** `app.py`, class `BuilderApp(root, settings=None)`, function `main()`.
-- **App name and version:** `APP_TITLE = "MTA Model Forge"`, `APP_VERSION = "1.0.3"` in `app.py`.
-- **Resource generation:** `create_resource()`, `render_meta_xml()`, `render_client_lua()` in `app.py`.
+- **App name and version:** `APP_TITLE = "MTA Model Forge"`, `APP_VERSION = "2.0.0"` in `app.py`.
+- **Resource generation:** `create_resource()`, `render_meta_xml()`, `render_client_lua()`, `zip_resource()`
+  in `app.py`; pack versions in `pack_builder.py` (`render_pack_meta`, `render_pack_lua`, `save_pack`).
+- **Views:** `BuilderApp._build_ui()` creates the sidebar and five views (`builder`, `pack`,
+  `resources`, `txd`, `handling`). Builder code is in `app.py`; the other views are in
+  `pack_builder.py`, `resource_editor.py`, `txd_view.py` and `handling_conv.py`. Each view gets the
+  app object and its frame, and reads colors from `ui.theme`.
+- **TXD parsing:** `txd_view.parse_txd(path)` returns texture dicts; `txd_view.decode_texture(tex)`
+  decodes DXT1/DXT3/DXT5 and 32-bit textures to a Pillow image.
 - **3D renderer:** `dff_view.parse_dff(path)` returns a mesh dict (`size`, `tri_count`, `vert_count`,
   `geometry_count`, ...). `dff_view.render_png(mesh, yaw, pitch, w, h, zoom, max_tris)` returns PNG
   bytes. `PreviewWindow` in `app.py` wraps it. Native/compressed DFF formats are not supported and
@@ -246,7 +265,7 @@ This section gives the facts you need to change the app without guessing.
   entry belongs at the top.
 - **Icons:** `icons/*.png`, white on transparent, loaded with `load_icon(name, size=18)`.
 - **Rebuild after edits:** `python -m PyInstaller --clean --noconfirm MTAModelForge.spec`.
-- **Quick check:** `python -m py_compile app.py dff_view.py`.
+- **Quick check:** `python -m py_compile *.py`.
 
 ## Updates
 
@@ -255,7 +274,8 @@ The app checks GitHub Releases of `homeless-sasquatch69/MTAModelForge` (`GET /re
 update repo field). To publish a version: bump
 `APP_VERSION` in `app.py`, `version_info.txt` and `installer.iss`, rebuild the exe (and the installer
 with Inno Setup 6, if you have it), then create a GitHub Release with a tag like `v1.0.3`, write the
-notes, and attach the `.exe`. GitHub is optional; you can share the exe by hand.
+notes, and attach the `.exe`. GitHub is optional; you can share the exe by hand. For v2.0.0 the
+release tag example is `v2.0.0`.
 
 ## FAQ and troubleshooting
 
@@ -272,7 +292,7 @@ notes, and attach the `.exe`. GitHub is optional; you can share the exe by hand.
 
 ## Contributing
 
-Fork the repo, make your change, run `python -m py_compile app.py dff_view.py`, and open a pull
+Fork the repo, make your change, run `python -m py_compile *.py`, and open a pull
 request with a short description and a screenshot for UI changes. Bug reports and ideas are welcome
 in GitHub Issues.
 
