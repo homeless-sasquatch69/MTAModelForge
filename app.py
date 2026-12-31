@@ -1415,7 +1415,7 @@ class BuilderApp:
             self._build_resize_grips()
 
     def _build_sidebar(self, parent):
-        rail = tk.Frame(parent, bg=PANEL, width=64)
+        rail = tk.Frame(parent, bg=PANEL, width=80)
         rail.grid(row=0, column=0, sticky="ns")
         rail.grid_propagate(False)
         tk.Frame(rail, bg=BORDER, width=1).place(relx=1.0, rely=0.0, relheight=1.0, anchor="ne")
@@ -1436,14 +1436,14 @@ class BuilderApp:
 
     def _nav_button(self, parent, key, label, icon, command=None):
         wrap = tk.Frame(parent, bg=PANEL)
-        wrap.pack(fill="x", padx=8, pady=3)
+        wrap.pack(fill="x", padx=10, pady=9)
         bar = tk.Frame(wrap, bg=PANEL, width=3)
         bar.pack(side="left", fill="y")
-        btn = tk.Button(wrap, image=self._icon(icon, 20), bg=PANEL,
+        btn = tk.Button(wrap, image=self._icon(icon, 22), bg=PANEL,
                         activebackground="#182331", relief="flat", bd=0,
                         highlightthickness=0, cursor="hand2",
                         command=command or (lambda k=key: self._show_view(k)),
-                        padx=8, pady=7)
+                        padx=10, pady=10)
         btn.pack(side="left", fill="x", expand=True)
         self._tooltip(btn, label)
         self._nav_buttons[key] = (btn, bar)
