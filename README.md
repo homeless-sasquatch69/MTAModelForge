@@ -34,6 +34,15 @@ section lists the entry points.
 
 - **Sidebar views** — slim left rail with Builder, Pack Builder, Resources, TXD Viewer and Handling,
   plus Settings pinned at the bottom.
+- **Pack Builder (batch)** — add many TXD / DFF pairs, they group by file name. The queue shows
+  model ID, TXD / DFF status, warnings and Remove. Build Pack writes one resource with one
+  `meta.xml` and one `client.lua` (Lua table loop).
+- **Resources (edit existing)** — open an existing MTA resource folder, see its models, swap TXD /
+  DFF / COL files, change model IDs, add or remove entries, and save back to the folder.
+- **TXD Viewer** — lists every texture in a TXD with thumbnail, name, size, compression
+  (DXT1 / DXT3 / DXT5 or uncompressed) and file size. Textures over 1024 px get a warning badge.
+- **Handling converter** — paste a `handling.cfg` line to see readable stats (mass, drag, max
+  speed, drive type, gears, and more) and a live `handling.lua` preview with a Copy button.
 - **TXD + DFF to MTA resource** — writes `meta.xml`, `client.lua`, the `.txd` and the `.dff` into a
   ready resource folder.
 - **2-column Builder** — left: drop zone, file chips, model picker, details and options. Right:
@@ -189,7 +198,11 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 
 | File | Purpose |
 |---|---|
-| `app.py` | Main app: sidebar views, Builder, inline preview, custom title bar, settings pop-up, save logic, update check |
+| `app.py` | Main app: sidebar, Builder, inline preview, custom title bar, settings pop-up, save logic, update check |
+| `pack_builder.py` | Pack Builder view and pack `meta.xml` / `client.lua` generation |
+| `resource_editor.py` | Resources view: read and save an existing resource folder |
+| `txd_view.py` | TXD Viewer: TXD parser, DXT1/3/5 and 32-bit texture decode, thumbnails |
+| `handling_conv.py` | Handling view: `handling.cfg` line parser and `handling.lua` builder |
 | `dff_view.py` | DFF parser and software 3D renderer (`parse_dff`, `render_png`) using Pillow |
 | `models_data.py` | Model categories and IDs |
 | `vehicles.py`, `peds_data.py` | Vehicle, ped, weapon name lists |

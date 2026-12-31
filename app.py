@@ -21,7 +21,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import dff_view
+import handling_conv
 import models_data as md
+import pack_builder
+import resource_editor
+import txd_view
 
 APP_TITLE = "MTA Model Forge"
 APP_VERSION = "1.0.3"
@@ -1347,17 +1351,20 @@ class BuilderApp:
         return hasattr(self.root, "drop_target_register")
 
     def _register_drop(self, widget):
+        self._register_drop_handler(widget, self._on_drop)
+
+    def _register_drop_handler(self, widget, handler):
         if not self._dnd_available():
             return
         try:
             from tkinterdnd2 import DND_FILES
             if hasattr(widget, "drop_target_register"):
                 widget.drop_target_register(DND_FILES)
-                widget.dnd_bind("<<Drop>>", self._on_drop)
+                widget.dnd_bind("<<Drop>>", handler)
         except Exception:
             return
         for child in widget.winfo_children():
-            self._register_drop(child)
+            self._register_drop_handler(child, handler)
 
     def _build_ui(self):
         self.root.columnconfigure(0, weight=1)
@@ -1371,6 +1378,12 @@ class BuilderApp:
         self.opt_nocache = tk.BooleanVar(value=False)
         self.opt_col = tk.BooleanVar(value=False)
         self.opt_mode = tk.StringVar(value="replace")
+        self.theme = {
+            "BG": BG, "PANEL": PANEL, "FIELD": FIELD, "BORDER": BORDER,
+            "ACCENT": ACCENT, "ACCENT_HOVER": ACCENT_HOVER, "GREEN": GREEN,
+            "GREEN_HOVER": GREEN_HOVER, "TEXT": TEXT, "DIM": DIM,
+            "FONT": FONT, "FONT_BOLD": FONT_BOLD, "RED": RED,
+        }
         self._view = "builder"
         self._nav_buttons = {}
         self._view_frames = {}
@@ -1394,21 +1407,16 @@ class BuilderApp:
         self._view_frames["builder"] = builder
         self._build_builder_view(builder)
 
-        placeholders = (
-            ("pack", "Pack Builder",
-             "Build one MTA resource from many TXD / DFF pairs.\nThis view arrives in Stage 3 of v2.0.0."),
-            ("resources", "Resources",
-             "Open and edit an existing MTA resource folder: swap files, change model IDs, add or remove entries.\nThis view arrives in Stage 3 of v2.0.0."),
-            ("txd", "TXD Viewer",
-             "Inspect every texture in a TXD file: name, size and compression.\nThis view arrives in Stage 3 of v2.0.0."),
-            ("handling", "Handling",
-             "Paste a handling.cfg line and get readable stats plus handling.lua.\nThis view arrives in Stage 3 of v2.0.0."),
-        )
-        for key, title, text in placeholders:
+        for key in ("pack", "resources", "txd", "handling"):
             frame = tk.Frame(container, bg=BG)
             frame.grid(row=0, column=0, sticky="nsew")
             self._view_frames[key] = frame
-            self._build_placeholder_view(frame, title, text)
+        self.pack_view = pack_builder.PackBuilderView(self, self._view_frames["pack"])
+        self.resource_view = resource_editor.ResourceEditorView(
+            self, self._view_frames["resources"])
+        self.txd_view = txd_view.TxdViewer(self, self._view_frames["txd"])
+        self.handling_view = handling_conv.HandlingView(
+            self, self._view_frames["handling"])
 
         self._show_view("builder")
         if self._custom_chrome:
