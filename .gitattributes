@@ -1,0 +1,5 @@
+# Keep binary image files untouched.
+*.png binary
+*.jpg binary
+*.ico binary
+thumbs/** binary
