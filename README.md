@@ -220,7 +220,7 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 | `vehicles.py`, `peds_data.py` | Vehicle, ped, weapon name lists |
 | `icons/` | 18×18 white PNG icons from Tabler Icons (MIT) |
 | `make_icon.py`, `icon.ico`, `icon.png` | App icon generator and files |
-| `MTAModelForge.spec` | PyInstaller build file (bundles `icons/` and `icon.ico`) |
+| `MTAModelForge.spec` | PyInstaller build file (bundles `icons/`, `thumbs/` and `icon.ico`) |
 | `installer.iss` | Inno Setup installer script |
 | `version_info.txt` | Windows `.exe` version info |
 | `requirements.txt` | Python packages needed to run and build (`pillow`, `pyinstaller`; optional `tkinterdnd2`) |
@@ -298,6 +298,7 @@ in GitHub Issues.
 
 ## Credits
 
+- Model thumbnails (vehicles, weapons and skins): [MTA Wiki](https://wiki.multitheftauto.com/). All credit goes to the MTA Wiki and its contributors.
 - UI icons: [Tabler Icons](https://tabler.io/icons), MIT License. Thanks to the Tabler project.
 - Built with Python, tkinter and Pillow.
 - Freebuff AI (real GitHub org: [CodebuffAI](https://github.com/CodebuffAI)) — collaborator.

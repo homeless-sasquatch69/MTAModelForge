@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import models_data as md
+import dff_view
 
 RESOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 
@@ -129,9 +130,13 @@ def save_pack(folder, author, mod_name, entries, cache=True):
             if not src or not name:
                 continue
             dst = os.path.join(folder, name)
-            if os.path.abspath(src) != os.path.abspath(dst):
+            copied = os.path.abspath(src) != os.path.abspath(dst)
+            if copied:
                 if os.path.isfile(src):
                     shutil.copy2(src, dst)
+            # Repair only the output copy, never the user's source file.
+            if copied and os.path.isfile(dst) and dst.lower().endswith(".dff"):
+                dff_view.repair_dff(dst)
             if name not in file_names:
                 file_names.append(name)
     with open(os.path.join(folder, "meta.xml"), "w", encoding="utf-8",

@@ -23,6 +23,7 @@ from tkinter import filedialog, messagebox, ttk
 import dff_view
 import handling_conv
 import models_data as md
+import model_thumbs
 import pack_builder
 import resource_editor
 import txd_view
@@ -252,8 +253,12 @@ def create_resource(output_parent, resource_name, txd_path, dff_path,
         if not src:
             continue
         dst = os.path.join(folder, name)
-        if os.path.abspath(src) != os.path.abspath(dst):
+        copied = os.path.abspath(src) != os.path.abspath(dst)
+        if copied:
             shutil.copy2(src, dst)
+        # Repair only the output copy, never the user's source file.
+        if copied and dst and dst.lower().endswith(".dff"):
+            dff_view.repair_dff(dst)
 
     with open(os.path.join(folder, "meta.xml"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(render_meta_xml(author, mod_name, txd_name, dff_name,
@@ -295,6 +300,11 @@ class Settings:
                 for key in self.DEFAULTS:
                     if key in saved:
                         self.data[key] = saved[key]
+                # Move the old official repo name to the new one.
+                if str(self.data.get("update_repo", "")).strip().lower() == \
+                        "homeless-sasquatch69/vehiclemodbuilder":
+                    self.data["update_repo"] = "homeless-sasquatch69/MTAModelForge"
+                    self.save()
         except Exception:
             pass
 
@@ -1594,9 +1604,13 @@ class BuilderApp:
             else "Drag and drop needs the optional tkinterdnd2 package. Use Browse files.",
             bg=FIELD, fg=DIM, font=(FONT, 9), justify="left", anchor="w")
         self.drop_hint.pack(anchor="w", padx=12, pady=(2, 8))
-        self._btn(self.drop_zone, "Browse files", self._browse_files, kind="outline",
+        file_actions = tk.Frame(self.drop_zone, bg=FIELD)
+        file_actions.pack(anchor="w", padx=12, pady=(0, 12))
+        self._btn(file_actions, "Browse files", self._browse_files, kind="outline",
                   padx=12, pady=6, font=(FONT, 9), image=self._icon("browse"),
-                  compound="left").pack(anchor="w", padx=12, pady=(0, 12))
+                  compound="left").pack(side="left")
+        self._btn(file_actions, "Clear", self._clear_builder, kind="ghost",
+                  padx=10, pady=6, font=(FONT, 9)).pack(side="left", padx=(8, 0))
         self._register_drop(self.drop_zone)
 
         self.chips_frame = tk.Frame(b1, bg=PANEL)
@@ -1655,6 +1669,11 @@ class BuilderApp:
         self.picked_label = tk.Label(b2, text="No model selected yet",
                                      bg=PANEL, fg=DIM, font=(FONT, 9), anchor="w")
         self.picked_label.pack(fill="x", pady=(8, 0))
+        self.model_thumb_label = tk.Label(b2, bg=PANEL)
+        self.model_thumb_label.pack(anchor="w", pady=(4, 0))
+        tk.Label(b2, text="Images: MTA Wiki (wiki.multitheftauto.com)",
+                 bg=PANEL, fg="#5f7184", font=(FONT, 7), anchor="w").pack(fill="x")
+        self.model_thumb_image = None
 
         # --- details card ---
         c3, b3 = self._card(left, "MOD DETAILS", "saved into meta.xml")
@@ -1697,6 +1716,9 @@ class BuilderApp:
                        activebackground=PANEL, activeforeground=TEXT,
                        highlightthickness=0, bd=0, font=(FONT, 9),
                        cursor="hand2").pack(side="left", padx=(10, 0))
+        tk.Label(b4, text="Newmodels needs the 'newmodels' resource on the MTA server.",
+                 bg=PANEL, fg="#5f7184", font=(FONT, 8), anchor="w").pack(
+            anchor="w", pady=(4, 0))
         self._bind_mousewheel_recursive(left)
 
     def _check(self, parent, text, var, command=None):
@@ -1785,6 +1807,11 @@ class BuilderApp:
     def _on_type_change(self):
         cat = self.type_var.get()
         self.selected_target = None
+        try:
+            self.model_thumb_label.configure(image="", text="")
+            self.model_thumb_image = None
+        except Exception:
+            pass
         if cat == md.CATEGORY_CUSTOM:
             self.custom_frame.pack(fill="x", pady=(0, 8), after=self.type_box.master)
             self.search_entry.configure(state="disabled")
@@ -1819,9 +1846,25 @@ class BuilderApp:
         vid, name = self.filtered[sel[0]]
         self.selected_target = (vid, name)
         self.picked_label.configure(text=f"Selected: {name}  ·  ID {vid}", fg=GREEN)
+        try:
+            photo = model_thumbs.get_thumb(vid)
+            if photo is not None:
+                self.model_thumb_label.configure(image=photo, text="")
+                self.model_thumb_image = photo
+            else:
+                self.model_thumb_label.configure(image="", text="")
+                self.model_thumb_image = None
+        except Exception:
+            self.model_thumb_label.configure(image="", text="")
+            self.model_thumb_image = None
         self._update_summary()
 
     def _on_custom_id(self):
+        try:
+            self.model_thumb_label.configure(image="", text="")
+            self.model_thumb_image = None
+        except Exception:
+            pass
         txt = self.custom_id_var.get().strip()
         if txt.isdigit():
             vid = int(txt)
@@ -1966,6 +2009,27 @@ class BuilderApp:
         self.col_path = path
         self.opt_col.set(True)
         self._update_warnings()
+
+    def _clear_builder(self):
+        self._clear_file("TXD")
+        self._clear_file("DFF")
+        self._clear_file("COL")
+        try:
+            self.selected_target = None
+            self.custom_id_var.set("")
+            self.search_var.set("")
+            self.name_var.set("")
+            self.opt_zip.set(False)
+            self.opt_nocache.set(False)
+            self.opt_mode.set("replace")
+            self.model_list.selection_clear(0, "end")
+            self.picked_label.configure(text="No model selected yet", fg=DIM)
+            self.model_thumb_label.configure(image="", text="")
+            self.model_thumb_image = None
+            self._update_summary()
+            self._set_status("Builder cleared.")
+        except Exception:
+            pass
 
     def _clear_file(self, kind):
         if kind == "TXD":
@@ -2441,12 +2505,34 @@ class BuilderApp:
     def _apply_accent_preset(self, color):
         if str(color).lower() == str(self.settings.get("accent") or "").lower():
             return
+        # Keep unsaved edits in the open Settings form across the UI rebuild.
+        pending = None
+        try:
+            if self._settings_open:
+                pending = {
+                    "author": self.s_author.get(),
+                    "output": self.s_output.get(),
+                    "open": bool(self.s_open.get()),
+                    "repo": self.s_repo.get(),
+                    "auto": bool(self.s_auto.get()),
+                }
+        except Exception:
+            pending = None
         self.settings.set("accent", color)
         self.settings.save()
         apply_accent(color)
         # rebuild UI to apply new accent everywhere, then open Settings again
         self._rebuild_ui()
         self._open_settings()
+        if pending is not None:
+            try:
+                self.s_author.set(pending["author"])
+                self.s_output.set(pending["output"])
+                self.s_open.set(pending["open"])
+                self.s_repo.set(pending["repo"])
+                self.s_auto.set(pending["auto"])
+            except Exception:
+                pass
 
     def _save_settings(self):
         self.settings.set("author", self.s_author.get().strip())
@@ -2809,6 +2895,55 @@ class BuilderApp:
             except tk.TclError:
                 pass
             self._preview = None
+        # Snapshot the state of the secondary views so accent changes do not wipe them.
+        pack_snap = None
+        try:
+            if hasattr(self, "pack_view"):
+                pack_snap = {
+                    "name": self.pack_view.name_var.get(),
+                    "rows": [{
+                        "stem": r.get("stem", ""),
+                        "txd_path": r.get("txd_path", ""),
+                        "dff_path": r.get("dff_path", ""),
+                        "col_path": r.get("col_path", ""),
+                        "model_name": r.get("model_name", ""),
+                        "enabled": bool(r["enabled_var"].get()) if "enabled_var" in r else True,
+                        "id": r["id_var"].get() if "id_var" in r else "",
+                    } for r in self.pack_view.rows],
+                }
+        except Exception:
+            pack_snap = None
+        resource_snap = None
+        resource_folder = None
+        resource_data = None
+        try:
+            if hasattr(self, "resource_view"):
+                rv = self.resource_view
+                resource_folder = rv.folder_var.get() if hasattr(rv, "folder_var") else None
+                resource_data = rv.data
+                resource_snap = [{
+                    "id": e["id_var"].get() if "id_var" in e else "",
+                    "txd_path": e.get("txd_path", ""),
+                    "dff_path": e.get("dff_path", ""),
+                    "col_path": e.get("col_path", ""),
+                } for e in rv.entries]
+        except Exception:
+            resource_snap = None
+            resource_data = None
+        handling_text = None
+        handling_model = None
+        try:
+            if hasattr(self, "handling_view"):
+                handling_text = self.handling_view.text.get("1.0", "end")
+                handling_model = self.handling_view.model_var.get()
+        except Exception:
+            handling_text = None
+        txd_path_saved = ""
+        try:
+            if hasattr(self, "txd_view"):
+                txd_path_saved = self.txd_view.path
+        except Exception:
+            txd_path_saved = ""
         for w in self.root.winfo_children():
             w.destroy()
         self.__init__(self.root, self.settings)
@@ -2827,6 +2962,60 @@ class BuilderApp:
             self.opt_nocache.set(state["opt_nocache"])
             self.opt_mode.set(state["opt_mode"])
             self._show_view(state["view"])
+        except Exception:
+            pass
+        # Restore secondary view state after the rebuild.
+        try:
+            if pack_snap is not None:
+                pv = self.pack_view
+                pv.name_var.set(pack_snap["name"])
+                pv.rows = []
+                for r in pack_snap["rows"]:
+                    pv.rows.append({
+                        "stem": r["stem"],
+                        "txd_path": r["txd_path"],
+                        "dff_path": r["dff_path"],
+                        "col_path": r["col_path"],
+                        "model_name": r["model_name"],
+                        "enabled_var": tk.BooleanVar(value=r["enabled"]),
+                        "id_var": tk.StringVar(value=r["id"]),
+                    })
+                pv._render_rows()
+        except Exception:
+            pass
+        try:
+            if resource_data is not None:
+                rv = self.resource_view
+                rv.data = resource_data
+                if resource_folder:
+                    rv.folder_var.set(resource_folder)
+                rv.entries = []
+                for e in (resource_snap or []):
+                    txd = e["txd_path"]
+                    dff = e["dff_path"]
+                    col = e["col_path"]
+                    rv.entries.append({
+                        "id_var": tk.StringVar(value=e["id"]),
+                        "txd_path": txd, "dff_path": dff, "col_path": col,
+                        "txd_var": tk.StringVar(value=os.path.basename(txd) if txd else "No TXD"),
+                        "dff_var": tk.StringVar(value=os.path.basename(dff) if dff else "No DFF"),
+                        "col_var": tk.StringVar(value=os.path.basename(col) if col else "No COL"),
+                    })
+                rv._render_rows()
+        except Exception:
+            pass
+        try:
+            if handling_text is not None:
+                hv = self.handling_view
+                hv.text.delete("1.0", "end")
+                hv.text.insert("1.0", handling_text)
+                hv.model_var.set(handling_model)
+                hv._update()
+        except Exception:
+            pass
+        try:
+            if txd_path_saved:
+                self.txd_view.load(txd_path_saved)
         except Exception:
             pass
         if state["txd_path"] and os.path.isfile(state["txd_path"]):

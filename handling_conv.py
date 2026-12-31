@@ -239,6 +239,12 @@ class HandlingView:
             self.lua_text = ""
             self._set_lua("")
             return
+        except Exception:
+            self.stats_hint.configure(
+                text="Could not read the handling line. Paste one full handling.cfg line.")
+            self.lua_text = ""
+            self._set_lua("")
+            return
         self.stats_hint.configure(text="")
         rows = stats_rows(data)
         for r, (label, value) in enumerate(rows):

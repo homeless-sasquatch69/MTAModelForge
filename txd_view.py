@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 LARGE_LIMIT = 1024
-THUMB_LIMIT = 512      # skip decoding for larger textures (keeps the UI fast)
+THUMB_LIMIT = 1024      # decode thumbnails for textures up to 1024 px
 MAX_THUMBS = 80
 
 D3D_FORMATS = {
@@ -151,6 +151,39 @@ def decode_texture(tex):
         if len(data) < w * h * 4:
             return None
         return Image.frombuffer("RGBA", (w, h), data[:w * h * 4], "raw", "BGRA", 0, 1)
+    # Uncompressed 16-bit textures
+    if tex["depth"] == 16 or tex["d3d"] in (23, 24, 25, 26):
+        if len(data) < w * h * 2:
+            return None
+        out = bytearray(w * h * 4)
+        for i in range(w * h):
+            c = struct.unpack_from("<H", data, i * 2)[0]
+            d3d = tex["d3d"]
+            if d3d == 23:  # R5G6B5
+                r = ((c >> 11) & 0x1F) * 255 // 31
+                g = ((c >> 5) & 0x3F) * 255 // 63
+                b = (c & 0x1F) * 255 // 31
+                a = 255
+            elif d3d in (24, 25):  # X1R5G5B5 / A1R5G5B5
+                r = ((c >> 10) & 0x1F) * 255 // 31
+                g = ((c >> 5) & 0x1F) * 255 // 31
+                b = (c & 0x1F) * 255 // 31
+                a = 255 if d3d == 24 else (((c >> 15) & 1) * 255)
+            elif d3d == 26:  # A4R4G4B4
+                r = ((c >> 8) & 0xF) * 17
+                g = ((c >> 4) & 0xF) * 17
+                b = (c & 0xF) * 17
+                a = ((c >> 12) & 0xF) * 17
+            else:  # fall back to R5G6B5
+                r = ((c >> 11) & 0x1F) * 255 // 31
+                g = ((c >> 5) & 0x3F) * 255 // 63
+                b = (c & 0x1F) * 255 // 31
+                a = 255
+            out[i * 4] = r
+            out[i * 4 + 1] = g
+            out[i * 4 + 2] = b
+            out[i * 4 + 3] = a
+        return Image.frombuffer("RGBA", (w, h), bytes(out), "raw", "RGBA", 0, 1)
     return None
 
 

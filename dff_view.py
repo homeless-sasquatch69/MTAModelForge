@@ -28,6 +28,26 @@ BG_COLOR = (11, 16, 23)
 BASE_COLOR = (96, 165, 250)
 
 
+def repair_dff(path):
+    """Repair a known corrupted byte in some DFF files.
+
+    Some DFF files have byte 19 set to 0x01 instead of 0x00. This breaks
+    the RenderWare header and MTA cannot load the model. Fix it in the
+    given file. Returns True if the file was changed.
+    """
+    try:
+        with open(path, "rb") as f:
+            data = bytearray(f.read())
+        if len(data) >= 20 and data[16:20] == b"\x0c\x00\x00\x01":
+            data[19] = 0
+            with open(path, "wb") as f:
+                f.write(data)
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _iter_chunks(data, start, end):
     pos = start
     while pos + 12 <= end:
