@@ -32,11 +32,23 @@ section lists the entry points.
 
 ## Features
 
+- **Sidebar views** — slim left rail with Builder, Pack Builder, Resources, TXD Viewer and Handling,
+  plus Settings pinned at the bottom.
 - **TXD + DFF to MTA resource** — writes `meta.xml`, `client.lua`, the `.txd` and the `.dff` into a
   ready resource folder.
+- **2-column Builder** — left: drop zone, file chips, model picker, details and options. Right:
+  inline 3D preview with a Textures tab, mesh stats, Save Resource and Open Resources Folder.
+- **Drag and drop** — drop `.txd`, `.dff` and optional `.col` files on the drop zone. Needs the
+  optional `tkinterdnd2` package; without it, the **Browse files** button still works.
+- **Auto-match** — a file name like `buffalo.dff` pre-selects the matching model ID and fills in the
+  model name. Mismatched TXD/DFF names and TXDs over 10 MB show a warning.
+- **Options** — export as `.zip`, `cache="false"` in `meta.xml`, optional `.col` collision, and
+  output mode: standard replace or Newmodels (`engineRequestModel`).
+- **Post-save toast** — after saving, a bottom bar shows the resource name with Open Folder and
+  copy buttons for `start <name>` and the `mtaserver.conf` line.
 - **Model picker** — searchable lists of GTA:SA vehicles, peds and weapons, plus any custom model ID.
-- **3D preview** — click "View 3D Preview" to load and inspect the DFF. Drag to rotate, wheel to zoom.
-  No color panel: the preview shows the shape and mesh info (triangles, vertices, parts, size).
+- **3D preview** — embedded in the Builder. Drag to rotate, wheel to zoom. Shows the shape and mesh
+  info (triangles, vertices, parts, size).
 - **Settings pop-up** — opens inside the app with a smooth slide animation; the main page stays
   visible and blurred behind it. Scroll with the mouse wheel. The "made by an AI" note sits at the
   bottom of the settings content.
@@ -70,12 +82,17 @@ Pick an app color preset. The whole UI changes at once and the color is saved.
 ## Run the app
 
 1. Run `MTAModelForge.exe` (standalone) or `Run MTAModelForge.bat` (from source, needs Python 3).
-2. Click **Browse** and pick the `.txd` file, then the `.dff` file.
-3. Pick the model to replace (or choose **Custom ID** and type an ID). Type the real model name.
-4. Open **Settings** (gear icon) once: set your author name, output folder and app color.
-5. Click **Save Resource**. Type a resource name (letters, numbers, `_`, `-`).
-6. The resource folder is saved in your output folder. Copy it into your MTA server's `resources`
-   folder and start it from the server console.
+2. In the Builder, drop `.txd`, `.dff` (and optional `.col`) files on the drop zone or click
+   **Browse files**.
+3. Pick the model to replace (or choose **Custom ID** and type an ID). A matching file name
+   auto-selects the model. Type the real model name.
+4. Open **Settings** (gear icon at the bottom of the sidebar) once: set your author name, output
+   folder, update check and app color.
+5. Pick options if you need them (`.zip`, `cache="false"`, `.col` collision, Newmodels).
+6. Click **Save Resource**. Type a resource name (letters, numbers, `_`, `-`).
+7. The resource folder is saved in your output folder. Use the toast bar to open the folder or copy
+   the server start line. Copy the folder into your MTA server's `resources` folder and start it
+   from the server console.
 
 ## What the app generates
 
@@ -143,14 +160,14 @@ Settings are stored in `settings.json`:
 |---|---|---|
 | `author` | `""` | Author name written into `meta.xml` |
 | `output_dir` | `""` | Folder where resource folders are saved |
-| `open_after_save` | `true` | Ask to open the folder after saving |
+| `open_after_save` | `true` | Open the output folder after saving |
 | `update_repo` | `homeless-sasquatch69/MTAModelForge` | `owner/name` for the optional GitHub update check |
 | `check_updates_on_start` | `false` | Check GitHub for a new release on start |
 | `accent` | `#3b82f6` | App accent color (one of the 10 presets) |
 
 ## Build from source
 
-Needs Python 3.14 and the packages in `requirements.txt`: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer).
+Needs Python 3.14 and the packages in `requirements.txt`: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer). Optional: `tkinterdnd2` for drag and drop.
 
 ```
 pip install -r requirements.txt
@@ -172,7 +189,7 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 
 | File | Purpose |
 |---|---|
-| `app.py` | Main app: window, custom title bar, settings pop-up, forms, save logic, update check |
+| `app.py` | Main app: sidebar views, Builder, inline preview, custom title bar, settings pop-up, save logic, update check |
 | `dff_view.py` | DFF parser and software 3D renderer (`parse_dff`, `render_png`) using Pillow |
 | `models_data.py` | Model categories and IDs |
 | `vehicles.py`, `peds_data.py` | Vehicle, ped, weapon name lists |

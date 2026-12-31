@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zipfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -122,43 +123,70 @@ def lua_escape(text):
     return str(text).replace("\\", "\\\\").replace("'", "\\'")
 
 
-def render_meta_xml(author, mod_name, txd_name, dff_name):
-    return (
-        "<meta>\n"
-        f'    <info author="{xml_escape(author)}" type="misc" name="{xml_escape(mod_name)}" version="1.0.0" />\n'
-        "\n"
-        '    <script src="client.lua" type="client" />\n'
-        "\n"
-        f'    <file src="{xml_escape(txd_name)}" />\n'
-        f'    <file src="{xml_escape(dff_name)}" />\n'
-        "</meta>\n"
-    )
+def render_meta_xml(author, mod_name, txd_name, dff_name, col_name=None, cache=True):
+    meta_attr = "" if cache else ' cache="false"'
+    lines = [
+        f"<meta{meta_attr}>",
+        f'    <info author="{xml_escape(author)}" type="misc" name="{xml_escape(mod_name)}" version="1.0.0" />',
+        "",
+        '    <script src="client.lua" type="client" />',
+        "",
+        f'    <file src="{xml_escape(txd_name)}" />',
+        f'    <file src="{xml_escape(dff_name)}" />',
+    ]
+    if col_name:
+        lines.append(f'    <file src="{xml_escape(col_name)}" />')
+    lines.append("</meta>")
+    return "\n".join(lines) + "\n"
 
 
-def render_client_lua(model_id, txd_name, dff_name):
+def render_client_lua(model_id, txd_name, dff_name, col_name=None,
+                      newmodels=False, model_type="vehicle"):
     txd = lua_escape(txd_name)
     dff = lua_escape(dff_name)
-    return (
-        "addEventHandler('onClientResourceStart', resourceRoot,\n"
-        "function()\n"
-        f"    local modelID = {int(model_id)}\n"
-        "\n"
-        f"    local txd = engineLoadTXD('{txd}')\n"
-        "    if txd then\n"
-        "        engineImportTXD(txd, modelID)\n"
-        "    else\n"
-        f"        outputDebugString('MTA Model Forge: failed to load TXD: {txd}', 1)\n"
-        "    end\n"
-        "\n"
-        f"    local dff = engineLoadDFF('{dff}', modelID)\n"
-        "    if dff then\n"
-        "        engineReplaceModel(dff, modelID)\n"
-        "    else\n"
-        f"        outputDebugString('MTA Model Forge: failed to load DFF: {dff}', 1)\n"
-        "    end\n"
-        "end\n"
-        ")\n"
-    )
+    lines = [
+        "addEventHandler('onClientResourceStart', resourceRoot,",
+        "function()",
+    ]
+    if newmodels:
+        lines += [
+            f"    local modelID = engineRequestModel('{lua_escape(model_type)}')",
+            "    if not modelID then",
+            "        outputDebugString('MTA Model Forge: could not request a new model ID', 1)",
+            "        return",
+            "    end",
+        ]
+    else:
+        lines.append(f"    local modelID = {int(model_id)}")
+    lines += [
+        "",
+        f"    local txd = engineLoadTXD('{txd}')",
+        "    if txd then",
+        "        engineImportTXD(txd, modelID)",
+        "    else",
+        f"        outputDebugString('MTA Model Forge: failed to load TXD: {txd}', 1)",
+        "    end",
+        "",
+        f"    local dff = engineLoadDFF('{dff}', modelID)",
+        "    if dff then",
+        "        engineReplaceModel(dff, modelID)",
+        "    else",
+        f"        outputDebugString('MTA Model Forge: failed to load DFF: {dff}', 1)",
+        "    end",
+    ]
+    if col_name:
+        col = lua_escape(col_name)
+        lines += [
+            "",
+            f"    local col = engineLoadCOL('{col}')",
+            "    if col then",
+            "        engineReplaceCOL(col, modelID)",
+            "    else",
+            f"        outputDebugString('MTA Model Forge: failed to load COL: {col}', 1)",
+            "    end",
+        ]
+    lines += ["end", ")"]
+    return "\n".join(lines) + "\n"
 
 
 def is_valid_resource_name(name):
@@ -179,27 +207,45 @@ def parse_version(text):
     return tuple(parts[:3])
 
 
+def zip_resource(folder):
+    """Zip a resource folder next to it. Returns the zip file path."""
+    folder = os.path.normpath(folder)
+    zip_path = folder + ".zip"
+    base = os.path.basename(folder)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in sorted(os.listdir(folder)):
+            full = os.path.join(folder, name)
+            if os.path.isfile(full):
+                zf.write(full, os.path.join(base, name))
+    return zip_path
+
+
 def create_resource(output_parent, resource_name, txd_path, dff_path,
-                    model_id, author, mod_name):
-    """Create the resource folder with all 4 files. Returns the folder path."""
+                    model_id, author, mod_name, col_path=None, cache=True,
+                    newmodels=False, model_type="vehicle"):
+    """Create the resource folder with all files. Returns the folder path."""
     folder = os.path.join(output_parent, resource_name)
     os.makedirs(folder, exist_ok=True)
 
     txd_name = os.path.basename(txd_path)
     dff_name = os.path.basename(dff_path)
-    dst_txd = os.path.join(folder, txd_name)
-    dst_dff = os.path.join(folder, dff_name)
-
-    if os.path.abspath(txd_path) != os.path.abspath(dst_txd):
-        shutil.copy2(txd_path, dst_txd)
-    if os.path.abspath(dff_path) != os.path.abspath(dst_dff):
-        shutil.copy2(dff_path, dst_dff)
+    col_name = os.path.basename(col_path) if col_path else None
+    for src, name in ((txd_path, txd_name), (dff_path, dff_name),
+                      (col_path, col_name)):
+        if not src:
+            continue
+        dst = os.path.join(folder, name)
+        if os.path.abspath(src) != os.path.abspath(dst):
+            shutil.copy2(src, dst)
 
     with open(os.path.join(folder, "meta.xml"), "w", encoding="utf-8", newline="\r\n") as f:
-        f.write(render_meta_xml(author, mod_name, txd_name, dff_name))
+        f.write(render_meta_xml(author, mod_name, txd_name, dff_name,
+                                col_name=col_name, cache=cache))
 
     with open(os.path.join(folder, "client.lua"), "w", encoding="utf-8", newline="\r\n") as f:
-        f.write(render_client_lua(model_id, txd_name, dff_name))
+        f.write(render_client_lua(model_id, txd_name, dff_name,
+                                  col_name=col_name, newmodels=newmodels,
+                                  model_type=model_type))
 
     return folder
 
@@ -722,6 +768,158 @@ class PreviewWindow:
             self._schedule("full", 10)
 
 
+class InlinePreview:
+    """Embedded 3D preview of a DFF model (drag to rotate, wheel to zoom)."""
+
+    def __init__(self, canvas):
+        self.canvas = canvas
+        self.mesh = None
+        self.yaw = -0.75
+        self.pitch = 0.32
+        self.zoom = 1.0
+        self.photo = None
+        self._drag = None
+        self._pending = None
+        self._csize = (380, 260)
+        self.img_id = canvas.create_image(0, 0, anchor="center", state="hidden")
+        self.placeholder = canvas.create_text(
+            0, 0, text="Load a DFF model to preview it here.",
+            fill=DIM, font=(FONT, 10), justify="center", width=300)
+        canvas.bind("<Configure>", self._on_resize)
+        canvas.bind("<ButtonPress-1>", self._on_drag_start)
+        canvas.bind("<B1-Motion>", self._on_drag_move)
+        canvas.bind("<ButtonRelease-1>", self._on_drag_end)
+        canvas.bind("<MouseWheel>", self._on_wheel)
+
+    def set_message(self, text):
+        self.mesh = None
+        self._cancel_pending()
+        try:
+            self.canvas.itemconfigure(self.img_id, state="hidden")
+            self.canvas.itemconfigure(self.placeholder, text=text, state="normal")
+            w = max(self.canvas.winfo_width(), 1)
+            h = max(self.canvas.winfo_height(), 1)
+            self.canvas.coords(self.placeholder, w / 2.0, h / 2.0)
+        except tk.TclError:
+            pass
+
+    def load(self, dff_path):
+        if not dff_path or not os.path.isfile(dff_path):
+            self.set_message("Load a DFF model to preview it here.")
+            return None
+        try:
+            self.canvas.itemconfigure(self.placeholder, text="Reading the model...",
+                                      state="normal")
+            self.canvas.update_idletasks()
+        except tk.TclError:
+            pass
+        try:
+            mesh = dff_view.parse_dff(dff_path)
+        except Exception:
+            mesh = None
+        if not mesh:
+            self.set_message("This DFF cannot be previewed.\n"
+                             "Its format is not supported (native or compressed).\n"
+                             "You can still save the mod.")
+            return None
+        self.mesh = mesh
+        self.yaw = -0.75
+        self.pitch = 0.32
+        self.zoom = 1.0
+        self._schedule("full", 30)
+        return mesh
+
+    def _cancel_pending(self):
+        if self._pending is not None:
+            try:
+                self.canvas.after_cancel(self._pending)
+            except tk.TclError:
+                pass
+            self._pending = None
+
+    def _schedule(self, kind, delay):
+        self._cancel_pending()
+        try:
+            self._pending = self.canvas.after(delay, lambda: self._do_render(kind))
+        except tk.TclError:
+            pass
+
+    def _do_render(self, kind):
+        self._pending = None
+        if not self.mesh:
+            return
+        try:
+            if not self.canvas.winfo_exists():
+                return
+            cw, ch = self._csize
+            if cw < 20 or ch < 20:
+                cw, ch = 360, 240
+            if kind == "drag":
+                scale = 2
+                w, h = max(32, cw // scale), max(32, ch // scale)
+                ntri = dff_view.DRAG_PREVIEW_TRIS
+            else:
+                scale = 1
+                w, h = cw, ch
+                ntri = dff_view.MAX_PREVIEW_TRIS
+            png = dff_view.render_png(self.mesh, self.yaw, self.pitch, w, h,
+                                      self.zoom, ntri)
+            photo = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
+            if scale > 1:
+                photo = photo.zoom(scale, scale)
+            self.photo = photo
+            self.canvas.itemconfigure(self.img_id, image=photo, state="normal")
+            self.canvas.coords(self.img_id, cw / 2.0, ch / 2.0)
+            self.canvas.itemconfigure(self.placeholder, state="hidden")
+        except tk.TclError:
+            pass
+
+    def _on_resize(self, event):
+        self._csize = (max(20, event.width), max(20, event.height))
+        try:
+            self.canvas.coords(self.placeholder, event.width / 2.0, event.height / 2.0)
+            self.canvas.coords(self.img_id, event.width / 2.0, event.height / 2.0)
+        except tk.TclError:
+            pass
+        if self.mesh:
+            self._schedule("full", 160)
+
+    def _on_drag_start(self, event):
+        if not self.mesh:
+            return
+        self._drag = (event.x, event.y)
+        try:
+            self.canvas.configure(cursor="fleur")
+        except tk.TclError:
+            pass
+
+    def _on_drag_move(self, event):
+        if not self._drag or not self.mesh:
+            return
+        dx = event.x - self._drag[0]
+        dy = event.y - self._drag[1]
+        self._drag = (event.x, event.y)
+        self.yaw += dx * 0.011
+        self.pitch = max(-1.45, min(1.45, self.pitch + dy * 0.011))
+        self._schedule("drag", 5)
+
+    def _on_drag_end(self, _event):
+        self._drag = None
+        try:
+            self.canvas.configure(cursor="hand2")
+        except tk.TclError:
+            pass
+        if self.mesh:
+            self._schedule("full", 20)
+
+    def _on_wheel(self, event):
+        if not self.mesh:
+            return
+        step = 1.12 if event.delta > 0 else (1 / 1.12)
+        self.zoom = max(0.4, min(3.0, self.zoom * step))
+        self._schedule("drag", 10)
+
+
 # ---------------------------------------------------------------------------
 # Main app
 # ---------------------------------------------------------------------------
@@ -732,6 +930,7 @@ class BuilderApp:
         apply_accent(self.settings.get("accent"))
         self.txd_path = ""
         self.dff_path = ""
+        self.col_path = ""
         self.selected_target = None  # (model_id, name)
         self.filtered = []
         self.mesh = None
@@ -1144,68 +1343,252 @@ class BuilderApp:
         return outer, body
 
     # ---------------- layout ----------------
+    def _dnd_available(self):
+        return hasattr(self.root, "drop_target_register")
+
+    def _register_drop(self, widget):
+        if not self._dnd_available():
+            return
+        try:
+            from tkinterdnd2 import DND_FILES
+            if hasattr(widget, "drop_target_register"):
+                widget.drop_target_register(DND_FILES)
+                widget.dnd_bind("<<Drop>>", self._on_drop)
+        except Exception:
+            return
+        for child in widget.winfo_children():
+            self._register_drop(child)
+
     def _build_ui(self):
         self.root.columnconfigure(0, weight=1)
         base = 0
         if self._custom_chrome:
             self._build_title_bar()
             base = 1
-        self.root.rowconfigure(base + 1, weight=1)
+        self.root.rowconfigure(base, weight=1)
 
-        # ---- Header ----
-        head = tk.Frame(self.root, bg=BG)
-        head.grid(row=base, column=0, sticky="ew", padx=28, pady=(20, 16))
+        self.opt_zip = tk.BooleanVar(value=False)
+        self.opt_nocache = tk.BooleanVar(value=False)
+        self.opt_col = tk.BooleanVar(value=False)
+        self.opt_mode = tk.StringVar(value="replace")
+        self._view = "builder"
+        self._nav_buttons = {}
+        self._view_frames = {}
+        self._inline_preview = None
+        self._toast_bar = None
 
-        logo = tk.Canvas(head, width=46, height=46, bg=BG, highlightthickness=0)
-        logo.pack(side="left")
-        round_rect(logo, 1, 1, 45, 45, 12, fill=ACCENT, outline="")
-        logo.create_text(23, 23, text="M", fill="#04121d", font=(FONT_BOLD, 19))
+        main = tk.Frame(self.root, bg=BG)
+        main.grid(row=base, column=0, sticky="nsew")
+        main.rowconfigure(0, weight=1)
+        main.columnconfigure(1, weight=1)
 
-        titles = tk.Frame(head, bg=BG)
-        titles.pack(side="left", padx=(14, 0))
-        tk.Label(titles, text=APP_TITLE, bg=BG, fg=TEXT,
-                 font=(FONT_BOLD, 20)).pack(anchor="w")
-        tk.Label(titles, text="Turn a TXD and DFF into a ready MTA resource",
-                 bg=BG, fg=DIM, font=(FONT, 11)).pack(anchor="w")
+        self._build_sidebar(main)
 
+        container = tk.Frame(main, bg=BG)
+        container.grid(row=0, column=1, sticky="nsew")
+        container.rowconfigure(0, weight=1)
+        container.columnconfigure(0, weight=1)
+
+        builder = tk.Frame(container, bg=BG)
+        builder.grid(row=0, column=0, sticky="nsew")
+        self._view_frames["builder"] = builder
+        self._build_builder_view(builder)
+
+        placeholders = (
+            ("pack", "Pack Builder",
+             "Build one MTA resource from many TXD / DFF pairs.\nThis view arrives in Stage 3 of v2.0.0."),
+            ("resources", "Resources",
+             "Open and edit an existing MTA resource folder: swap files, change model IDs, add or remove entries.\nThis view arrives in Stage 3 of v2.0.0."),
+            ("txd", "TXD Viewer",
+             "Inspect every texture in a TXD file: name, size and compression.\nThis view arrives in Stage 3 of v2.0.0."),
+            ("handling", "Handling",
+             "Paste a handling.cfg line and get readable stats plus handling.lua.\nThis view arrives in Stage 3 of v2.0.0."),
+        )
+        for key, title, text in placeholders:
+            frame = tk.Frame(container, bg=BG)
+            frame.grid(row=0, column=0, sticky="nsew")
+            self._view_frames[key] = frame
+            self._build_placeholder_view(frame, title, text)
+
+        self._show_view("builder")
+        if self._custom_chrome:
+            self._build_resize_grips()
+
+    def _build_sidebar(self, parent):
+        rail = tk.Frame(parent, bg=PANEL, width=64)
+        rail.grid(row=0, column=0, sticky="ns")
+        rail.grid_propagate(False)
+        tk.Frame(rail, bg=BORDER, width=1).place(relx=1.0, rely=0.0, relheight=1.0, anchor="ne")
+        top = tk.Frame(rail, bg=PANEL)
+        top.pack(side="top", fill="x", pady=(12, 0))
+        for key, label, icon in (
+            ("builder", "Builder", "browse"),
+            ("pack", "Pack Builder", "save"),
+            ("resources", "Resources", "patches"),
+            ("txd", "TXD Viewer", "preview"),
+            ("handling", "Handling", "refresh"),
+        ):
+            self._nav_button(top, key, label, icon)
+        bottom = tk.Frame(rail, bg=PANEL)
+        bottom.pack(side="bottom", fill="x", pady=(0, 14))
+        self._nav_button(bottom, "settings", "Settings", "settings",
+                         command=self._open_settings)
+
+    def _nav_button(self, parent, key, label, icon, command=None):
+        wrap = tk.Frame(parent, bg=PANEL)
+        wrap.pack(fill="x", padx=8, pady=3)
+        bar = tk.Frame(wrap, bg=PANEL, width=3)
+        bar.pack(side="left", fill="y")
+        btn = tk.Button(wrap, image=self._icon(icon, 20), bg=PANEL,
+                        activebackground="#182331", relief="flat", bd=0,
+                        highlightthickness=0, cursor="hand2",
+                        command=command or (lambda k=key: self._show_view(k)),
+                        padx=8, pady=7)
+        btn.pack(side="left", fill="x", expand=True)
+        self._tooltip(btn, label)
+        self._nav_buttons[key] = (btn, bar)
+
+    def _show_view(self, key):
+        if key not in self._view_frames:
+            return
+        self._view = key
+        try:
+            self._view_frames[key].tkraise()
+        except tk.TclError:
+            pass
+        for k, (btn, bar) in self._nav_buttons.items():
+            if k == "settings":
+                continue
+            active = (k == key)
+            try:
+                btn.configure(bg="#152233" if active else PANEL,
+                              activebackground="#1c3049" if active else "#182331")
+                bar.configure(bg=ACCENT if active else PANEL)
+            except tk.TclError:
+                pass
+
+    def _build_placeholder_view(self, parent, title, text):
+        box = tk.Frame(parent, bg=BG)
+        box.place(relx=0.5, rely=0.42, anchor="center")
+        tk.Label(box, text=title, bg=BG, fg=TEXT,
+                 font=(FONT_BOLD, 18)).pack(pady=(0, 8))
+        tk.Label(box, text=text, bg=BG, fg=DIM, font=(FONT, 10),
+                 justify="center").pack()
+
+    def _build_builder_view(self, parent):
+        parent.rowconfigure(1, weight=1)
+        parent.columnconfigure(0, weight=1)
+        head = tk.Frame(parent, bg=BG)
+        head.grid(row=0, column=0, sticky="ew", padx=22, pady=(12, 8))
+        tk.Label(head, text="Builder", bg=BG, fg=TEXT,
+                 font=(FONT_BOLD, 16)).pack(side="left")
+        tk.Label(head, text="Turn a TXD and DFF into a ready MTA resource",
+                 bg=BG, fg=DIM, font=(FONT, 10)).pack(side="left", padx=(12, 0), pady=(4, 0))
         tk.Label(head, text="v" + APP_VERSION, bg=BG, fg=DIM,
-                 font=(FONT, 10)).pack(side="right", padx=(0, 12), pady=(6, 0))
-        settings_btn = self._btn(head, "", self._open_settings, kind="ghost",
-                  padx=10, pady=6, image=self._icon("settings"))
-        settings_btn.pack(side="right")
-        self._tooltip(settings_btn, "Settings")
+                 font=(FONT, 9)).pack(side="right", pady=(4, 0))
 
-        # ---- Body ----
-        body = tk.Frame(self.root, bg=BG)
-        body.grid(row=base + 1, column=0, sticky="nsew", padx=28)
-        body.columnconfigure(0, weight=11, minsize=560)
-        body.columnconfigure(1, weight=8, minsize=380)
-        body.rowconfigure(0, weight=1)
+        cols = tk.Frame(parent, bg=BG)
+        cols.grid(row=1, column=0, sticky="nsew", padx=22)
+        cols.rowconfigure(0, weight=1)
+        cols.columnconfigure(0, weight=11, minsize=420)
+        cols.columnconfigure(1, weight=9, minsize=340)
 
-        left = tk.Frame(body, bg=BG)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 20))
-        left.columnconfigure(0, weight=1)
-        left.rowconfigure(1, weight=1)
+        left = self._make_scroll_column(cols, 0)
+        self._build_builder_left(left)
 
-        # --- Panel 1: files ---
-        c1, b1 = self._card(left, "MODEL FILES", "TXD texture + DFF model")
-        c1.grid(row=0, column=0, sticky="ew", pady=(0, 16))
+        right = tk.Frame(cols, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.rowconfigure(0, weight=1)
+        right.columnconfigure(0, weight=1)
+        self._build_builder_right(right)
 
+        self.status_var = tk.StringVar(
+            value="Pick the files and the model to replace. Save writes meta.xml, client.lua and the model files.")
+        self.status_label = tk.Label(parent, textvariable=self.status_var, bg=BG,
+                                     fg=DIM, font=(FONT, 9), justify="left", anchor="w")
+        self.status_label.grid(row=2, column=0, sticky="ew", padx=24, pady=(6, 8))
+
+    def _make_scroll_column(self, parent, column):
+        wrap = tk.Frame(parent, bg=BG)
+        wrap.grid(row=0, column=column, sticky="nsew", padx=(0, 14))
+        wrap.rowconfigure(0, weight=1)
+        wrap.columnconfigure(0, weight=1)
+        canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
+        sb.grid(row=0, column=1, sticky="ns", padx=(4, 0))
+        canvas.configure(yscrollcommand=sb.set)
+        body = tk.Frame(canvas, bg=BG)
+        win_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>",
+                  lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(win_id, width=e.width))
+
+        def wheel(event):
+            delta = getattr(event, "delta", 0)
+            if delta:
+                canvas.yview_scroll(-1 if delta > 0 else 1, "units")
+                return "break"
+            return None
+
+        self._left_canvas = canvas
+        self._left_wheel = wheel
+        return body
+
+    def _bind_mousewheel_recursive(self, widget, canvas=None):
+        wheel = getattr(self, "_left_wheel", None)
+        if wheel is None:
+            return
+        try:
+            widget.bind("<MouseWheel>", wheel, add="+")
+        except tk.TclError:
+            return
+        for child in widget.winfo_children():
+            self._bind_mousewheel_recursive(child)
+
+    def _build_builder_left(self, left):
+        # --- files card: drop zone + chips ---
+        c1, b1 = self._card(left, "MODEL FILES", "TXD + DFF (+ optional COL)")
+        c1.pack(fill="x", pady=(0, 10))
         self.txd_var = tk.StringVar()
         self.dff_var = tk.StringVar()
         self.txd_name_var = tk.StringVar(value="No TXD file chosen")
-        self.txd_size_var = tk.StringVar(value="Click Browse to pick the texture file")
+        self.txd_size_var = tk.StringVar(value="")
         self.dff_name_var = tk.StringVar(value="No DFF file chosen")
-        self.dff_size_var = tk.StringVar(value="Click Browse to pick the model file")
-        self._file_row(b1, "TXD", self.txd_name_var, self.txd_size_var,
-                       self._browse_txd)
-        self._file_row(b1, "DFF", self.dff_name_var, self.dff_size_var,
-                       self._browse_dff)
+        self.dff_size_var = tk.StringVar(value="")
 
-        # --- Panel 2: target model ---
+        dnd = self._dnd_available()
+        self.drop_zone = tk.Frame(b1, bg=FIELD, highlightthickness=1,
+                                  highlightbackground=ACCENT if dnd else BORDER)
+        self.drop_zone.pack(fill="x", pady=(0, 8))
+        tk.Label(self.drop_zone,
+                 text="Drag & drop TXD, DFF and COL files here" if dnd
+                 else "Pick your TXD, DFF and optional COL files",
+                 bg=FIELD, fg=TEXT, font=(FONT_BOLD, 10)).pack(
+            anchor="w", padx=12, pady=(10, 0))
+        self.drop_hint = tk.Label(
+            self.drop_zone,
+            text="Drop them from Explorer." if dnd
+            else "Drag and drop needs the optional tkinterdnd2 package. Use Browse files.",
+            bg=FIELD, fg=DIM, font=(FONT, 9), justify="left", anchor="w")
+        self.drop_hint.pack(anchor="w", padx=12, pady=(2, 8))
+        self._btn(self.drop_zone, "Browse files", self._browse_files, kind="outline",
+                  padx=12, pady=6, font=(FONT, 9), image=self._icon("browse"),
+                  compound="left").pack(anchor="w", padx=12, pady=(0, 12))
+        self._register_drop(self.drop_zone)
+
+        self.chips_frame = tk.Frame(b1, bg=PANEL)
+        self.chips_frame.pack(fill="x")
+        self.warn_label = tk.Label(b1, text="", bg=PANEL, fg="#f59e0b",
+                                   font=(FONT, 9), justify="left", anchor="w",
+                                   wraplength=420)
+        self.warn_label.pack(fill="x")
+        self._render_chips()
+
+        # --- target model card ---
         c2, b2 = self._card(left, "MODEL TO REPLACE", "the game model this mod will replace")
-        c2.grid(row=1, column=0, sticky="nsew", pady=(0, 16))
-
+        c2.pack(fill="x", pady=(0, 10))
         type_row = tk.Frame(b2, bg=PANEL)
         type_row.pack(fill="x", pady=(0, 8))
         tk.Label(type_row, text="Type", bg=PANEL, fg=DIM,
@@ -1213,18 +1596,16 @@ class BuilderApp:
         self.type_var = tk.StringVar(value=md.CATEGORY_VEHICLES)
         self.type_box = ttk.Combobox(type_row, textvariable=self.type_var,
                                      state="readonly", values=md.CATEGORIES,
-                                     width=26, font=(FONT, 10))
-        self.type_box.pack(side="left", padx=(10, 20))
+                                     width=22, font=(FONT, 9))
+        self.type_box.pack(side="left", padx=(8, 12))
         self.type_box.bind("<<ComboboxSelected>>", lambda _e: self._on_type_change())
-
         tk.Label(type_row, text="Search", bg=PANEL, fg=DIM,
                  font=(FONT, 9)).pack(side="left")
         self.search_var = tk.StringVar()
-        self.search_entry = flat_entry(type_row, self.search_var, width=28)
-        self.search_entry.pack(side="left", padx=(10, 8), fill="x", expand=True)
+        self.search_entry = flat_entry(type_row, self.search_var, width=18)
+        self.search_entry.pack(side="left", padx=(8, 0), fill="x", expand=True)
         self.search_var.trace_add("write", lambda *_: self._refresh_model_list())
 
-        # Custom ID row (only for Custom ID type)
         self.custom_frame = tk.Frame(b2, bg=PANEL)
         tk.Label(self.custom_frame, text="Model ID", bg=PANEL, fg=DIM,
                  font=(FONT, 9)).pack(side="left")
@@ -1254,10 +1635,9 @@ class BuilderApp:
                                      bg=PANEL, fg=DIM, font=(FONT, 9), anchor="w")
         self.picked_label.pack(fill="x", pady=(8, 0))
 
-        # --- Panel 3: details ---
+        # --- details card ---
         c3, b3 = self._card(left, "MOD DETAILS", "saved into meta.xml")
-        c3.grid(row=2, column=0, sticky="ew")
-
+        c3.pack(fill="x", pady=(0, 10))
         tk.Label(b3, text="Real model name (required)", bg=PANEL, fg=DIM,
                  font=(FONT, 9)).pack(anchor="w")
         self.name_var = tk.StringVar()
@@ -1272,84 +1652,113 @@ class BuilderApp:
                                       anchor="w", justify="left")
         self.summary_label.pack(fill="x", pady=(6, 0))
 
-        # --- Right: preview ---
-        c4, b4 = self._card(body, "3D PREVIEW", "opens only when you click")
-        c4.grid(row=0, column=1, sticky="nsew")
+        # --- options card ---
+        c4, b4 = self._card(left, "OPTIONS", "quick toggles")
+        c4.pack(fill="x")
+        row1 = tk.Frame(b4, bg=PANEL)
+        row1.pack(fill="x")
+        self._check(row1, "Export as .zip", self.opt_zip).pack(side="left", padx=(0, 12))
+        self._check(row1, 'cache="false" (anti-rip)', self.opt_nocache).pack(
+            side="left", padx=(0, 12))
+        self._check(row1, "Use .col collision", self.opt_col,
+                    command=self._update_warnings).pack(side="left")
+        row2 = tk.Frame(b4, bg=PANEL)
+        row2.pack(fill="x", pady=(8, 0))
+        tk.Label(row2, text="Output mode", bg=PANEL, fg=DIM,
+                 font=(FONT, 9)).pack(side="left", padx=(0, 8))
+        tk.Radiobutton(row2, text="Standard replace", variable=self.opt_mode,
+                       value="replace", bg=PANEL, fg=TEXT, selectcolor=FIELD,
+                       activebackground=PANEL, activeforeground=TEXT,
+                       highlightthickness=0, bd=0, font=(FONT, 9),
+                       cursor="hand2").pack(side="left")
+        tk.Radiobutton(row2, text="Newmodels (engineRequestModel)", variable=self.opt_mode,
+                       value="newmodels", bg=PANEL, fg=TEXT, selectcolor=FIELD,
+                       activebackground=PANEL, activeforeground=TEXT,
+                       highlightthickness=0, bd=0, font=(FONT, 9),
+                       cursor="hand2").pack(side="left", padx=(10, 0))
+        self._bind_mousewheel_recursive(left)
 
-        pv_wrap = tk.Frame(b4, bg=BORDER)
-        pv_wrap.pack(fill="both", expand=True)
+    def _check(self, parent, text, var, command=None):
+        return tk.Checkbutton(parent, text=text, variable=var, command=command,
+                              bg=PANEL, fg=TEXT, selectcolor=FIELD,
+                              activebackground=PANEL, activeforeground=TEXT,
+                              highlightthickness=0, bd=0, font=(FONT, 9),
+                              cursor="hand2")
+
+    def _build_builder_right(self, right):
+        cP, bP = self._card(right, "PREVIEW", "3D model + textures")
+        cP.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
+        tabs = tk.Frame(bP, bg=PANEL)
+        tabs.pack(fill="x", pady=(0, 8))
+        self._tab_btns = {}
+        for key, label in (("3d", "3D Model"), ("tex", "Textures")):
+            b = tk.Button(tabs, text=label,
+                          command=lambda k=key: self._show_preview_tab(k),
+                          bd=0, relief="flat", highlightthickness=0, cursor="hand2",
+                          font=(FONT_BOLD, 9), padx=14, pady=6)
+            b.pack(side="left", padx=(0, 6))
+            self._tab_btns[key] = b
+
+        stack = tk.Frame(bP, bg=PANEL)
+        stack.pack(fill="both", expand=True)
+        stack.rowconfigure(0, weight=1)
+        stack.columnconfigure(0, weight=1)
+        pv_wrap = tk.Frame(stack, bg=BORDER)
+        pv_wrap.grid(row=0, column=0, sticky="nsew")
         self.preview_canvas = tk.Canvas(pv_wrap, bg=FIELD, highlightthickness=0,
-                                        bd=0, height=280)
+                                        bd=0, height=250, cursor="hand2")
         self.preview_canvas.pack(fill="both", expand=True, padx=1, pady=1)
-        self.preview_canvas.bind("<Configure>", lambda _e: self._draw_placeholder())
+        tex_wrap = tk.Frame(stack, bg=FIELD, highlightthickness=1,
+                            highlightbackground=BORDER)
+        tex_wrap.grid(row=0, column=0, sticky="nsew")
+        self.texture_info_var = tk.StringVar(value="Pick a TXD file to see its textures.")
+        tk.Label(tex_wrap, textvariable=self.texture_info_var, bg=FIELD, fg=DIM,
+                 font=(FONT, 9), justify="left", anchor="nw", wraplength=280).pack(
+            fill="both", expand=True, padx=14, pady=14)
+        self._preview_frames = {"3d": pv_wrap, "tex": tex_wrap}
+        self._preview_tab = "3d"
+        self._inline_preview = InlinePreview(self.preview_canvas)
+        self._show_preview_tab("3d")
 
-        self.preview_btn = self._btn(b4, "VIEW 3D PREVIEW", self._open_preview,
-                                     kind="primary", font=(FONT_BOLD, 11),
-                                     pady=11, image=self._icon("preview"),
-                                     compound="left")
-        self.preview_btn.pack(fill="x", pady=(12, 8))
-
+        self.stats_var = tk.StringVar(
+            value="Triangles —   Vertices —   Parts —   File size —")
+        tk.Label(bP, textvariable=self.stats_var, bg=PANEL, fg=DIM, font=(FONT, 9),
+                 anchor="w", justify="left").pack(fill="x", pady=(8, 0))
         self.preview_info_var = tk.StringVar(
-            value="Pick a DFF file, then click View 3D Preview to check the model before you save.")
-        tk.Label(b4, textvariable=self.preview_info_var, bg=PANEL, fg=DIM,
-                 font=(FONT, 9), justify="left", anchor="w",
-                 wraplength=330).pack(fill="x")
+            value="Load a DFF file to see the model here. Drag to rotate, wheel to zoom.")
+        tk.Label(bP, textvariable=self.preview_info_var, bg=PANEL, fg="#5f7184",
+                 font=(FONT, 9), anchor="w", justify="left", wraplength=320).pack(
+            fill="x", pady=(2, 0))
 
-        # ---- Footer ----
-        foot = tk.Frame(self.root, bg=BG)
-        foot.grid(row=base + 2, column=0, sticky="ew", padx=28, pady=(16, 20))
-        foot.columnconfigure(0, weight=1)
-
-        self.save_btn = self._btn(foot, "SAVE RESOURCE", self._on_save,
-                                  kind="success", font=(FONT_BOLD, 11),
-                                  padx=24, pady=11, image=self._icon("save"),
+        actions = tk.Frame(right, bg=BG)
+        actions.grid(row=1, column=0, sticky="ew")
+        actions.columnconfigure(1, weight=1)
+        self._btn(actions, "Open Resources Folder", self._open_output_folder,
+                  kind="outline", padx=12, pady=10, font=(FONT, 9),
+                  image=self._icon("browse"), compound="left").grid(
+            row=0, column=0, sticky="w", padx=(0, 10))
+        self.save_btn = self._btn(actions, "SAVE RESOURCE", self._on_save,
+                                  kind="primary", font=(FONT_BOLD, 11),
+                                  padx=24, pady=10, image=self._icon("save"),
                                   compound="left")
-        self.save_btn.grid(row=0, column=1, sticky="e", padx=(16, 0))
+        self.save_btn.grid(row=0, column=1, sticky="ew")
 
-        self.status_var = tk.StringVar(
-            value="Pick the files and the model to replace. Save asks for a resource name, then writes "
-                  "meta.xml, client.lua, the .txd and the .dff.")
-        self.status_label = tk.Label(foot, textvariable=self.status_var, bg=BG,
-                                     fg=DIM, font=(FONT, 9), justify="left",
-                                     anchor="w", wraplength=780)
-        self.status_label.grid(row=0, column=0, sticky="w")
-
-        if self._custom_chrome:
-            self._build_resize_grips()
-
-    def _file_row(self, panel, badge, name_var, size_var, command):
-        row = tk.Frame(panel, bg=PANEL)
-        row.pack(fill="x", pady=6)
-        badge_lbl = tk.Label(row, text=badge, bg=ACCENT, fg="#04121d",
-                             font=(FONT_BOLD, 9), width=5, pady=8)
-        badge_lbl.pack(side="left")
-        txt = tk.Frame(row, bg=PANEL)
-        txt.pack(side="left", fill="x", expand=True, padx=(14, 10))
-        tk.Label(txt, textvariable=name_var, bg=PANEL, fg=TEXT, font=(FONT, 11),
-                 anchor="w").pack(fill="x")
-        tk.Label(txt, textvariable=size_var, bg=PANEL, fg=DIM, font=(FONT, 9),
-                 anchor="w").pack(fill="x")
-        self._btn(row, "Browse", command, kind="outline", padx=12, pady=6,
-                  font=(FONT, 9), image=self._icon("browse"),
-                  compound="left").pack(side="right")
-
-    def _draw_placeholder(self):
-        c = self.preview_canvas
-        c.delete("all")
-        w = max(c.winfo_width(), 1)
-        h = max(c.winfo_height(), 1)
-        if self.dff_path:
-            title = os.path.basename(self.dff_path)
-            sub = "Click \"View 3D Preview\" to load the model."
-        else:
-            title = "No model to preview"
-            sub = "Choose a DFF file, then open the preview."
-        if w < 30 or h < 30:
-            w, h = 340, 260
-        c.create_text(w / 2, h / 2 - 12, text=title, fill=DIM,
-                      font=(FONT_BOLD, 12), width=max(120, w - 60), justify="center")
-        c.create_text(w / 2, h / 2 + 16, text=sub, fill="#5f7184",
-                      font=(FONT, 10), width=max(120, w - 60), justify="center")
+    def _show_preview_tab(self, key):
+        if key not in self._preview_frames:
+            return
+        self._preview_tab = key
+        try:
+            self._preview_frames[key].tkraise()
+        except tk.TclError:
+            pass
+        for k, btn in self._tab_btns.items():
+            active = (k == key)
+            try:
+                btn.configure(bg="#152233" if active else PANEL,
+                              fg=ACCENT if active else DIM,
+                              activebackground="#1c3049" if active else PANEL)
+            except tk.TclError:
+                pass
 
     # ---------------- model picker ----------------
     def _on_type_change(self):
@@ -1426,6 +1835,46 @@ class BuilderApp:
                 text="Author: not set — open Settings and write it once.", fg=RED)
 
     # ---------------- files / preview ----------------
+    def _browse_files(self):
+        paths = filedialog.askopenfilenames(
+            parent=self.root,
+            title="Choose TXD, DFF and COL files",
+            initialdir=self._start_dir(),
+            filetypes=[("MTA model files", "*.txd *.dff *.col"),
+                       ("TXD files", "*.txd"),
+                       ("DFF files", "*.dff"),
+                       ("COL files", "*.col"),
+                       ("All files", "*.*")],
+        )
+        self._handle_file_paths(paths)
+
+    def _on_drop(self, event):
+        data = getattr(event, "data", "") or ""
+        try:
+            paths = list(self.root.tk.splitlist(data))
+        except Exception:
+            paths = data.split()
+        self._handle_file_paths(paths)
+
+    def _handle_file_paths(self, paths):
+        unknown = []
+        for p in paths or ():
+            if not os.path.isfile(p):
+                continue
+            ext = os.path.splitext(p)[1].lower()
+            if ext == ".txd":
+                self._set_txd(p)
+            elif ext == ".dff":
+                self._set_dff(p)
+            elif ext == ".col":
+                self._set_col(p)
+            else:
+                unknown.append(os.path.basename(p))
+        self._after_files_changed()
+        if unknown:
+            self._set_status("Unsupported file type: " + ", ".join(unknown) +
+                             " (use .txd, .dff or .col)", RED)
+
     def _browse_txd(self):
         path = filedialog.askopenfilename(
             title="Choose the TXD file",
@@ -1433,7 +1882,7 @@ class BuilderApp:
             filetypes=[("TXD files", "*.txd"), ("All files", "*.*")],
         )
         if path:
-            self._set_txd(path)
+            self._handle_file_paths([path])
 
     def _browse_dff(self):
         path = filedialog.askopenfilename(
@@ -1442,11 +1891,12 @@ class BuilderApp:
             filetypes=[("DFF files", "*.dff"), ("All files", "*.*")],
         )
         if path:
-            self._set_dff(path)
+            self._handle_file_paths([path])
 
     def _start_dir(self):
-        if self.txd_path and os.path.isfile(self.txd_path):
-            return os.path.dirname(self.txd_path)
+        for p in (self.dff_path, self.txd_path, self.col_path):
+            if p and os.path.isfile(p):
+                return os.path.dirname(p)
         out = self.settings.get("output_dir")
         if out and os.path.isdir(out):
             return out
@@ -1457,6 +1907,7 @@ class BuilderApp:
         self.txd_var.set(path)
         self.txd_name_var.set(os.path.basename(path))
         self.txd_size_var.set(f"{os.path.getsize(path):,} bytes")
+        self._update_texture_tab()
         self._set_status(f"TXD file ready: {os.path.basename(path)}")
 
     def _set_dff(self, path):
@@ -1467,11 +1918,190 @@ class BuilderApp:
         self.mesh = None
         self.preview_error = False
         self._preview = None
-        self.preview_info_var.set(
-            "DFF file ready. Click View 3D Preview to check the model before you save.")
-        self._draw_placeholder()
-        self._set_status(f"DFF file ready: {os.path.basename(path)}. "
-                         "Click View 3D Preview to check the model.")
+        size_mb = os.path.getsize(path) / (1024 * 1024)
+        mesh = None
+        if self._inline_preview is not None:
+            mesh = self._inline_preview.load(path)
+        self.mesh = mesh
+        if mesh:
+            sx, sy, sz = mesh["size"]
+            self.stats_var.set(
+                f"Triangles {mesh['tri_count']:,}  ·  Vertices {mesh['vert_count']:,}  ·  "
+                f"Parts {mesh['geometry_count']}  ·  File size {size_mb:.2f} MB")
+            self.preview_info_var.set(
+                f"Size: {sx:.2f} × {sy:.2f} × {sz:.2f} m (X × Y × Z). "
+                "Drag to rotate, wheel to zoom.")
+            self._set_status(f"DFF file ready: {os.path.basename(path)}. "
+                             "Drag the preview to rotate.")
+        else:
+            self.stats_var.set(
+                f"Triangles —  ·  Vertices —  ·  Parts —  ·  File size {size_mb:.2f} MB")
+            self.preview_info_var.set(
+                "Preview not available for this file. You can still save the mod.")
+            self._set_status(f"DFF file ready: {os.path.basename(path)}. "
+                             "Preview not available for this file.")
+
+    def _set_col(self, path):
+        self.col_path = path
+        self.opt_col.set(True)
+        self._update_warnings()
+
+    def _clear_file(self, kind):
+        if kind == "TXD":
+            self.txd_path = ""
+            self.txd_var.set("")
+            self.txd_name_var.set("No TXD file chosen")
+            self.txd_size_var.set("")
+            self._update_texture_tab()
+        elif kind == "DFF":
+            self.dff_path = ""
+            self.dff_var.set("")
+            self.dff_name_var.set("No DFF file chosen")
+            self.dff_size_var.set("")
+            self.mesh = None
+            self.stats_var.set("Triangles —  ·  Vertices —  ·  Parts —  ·  Size —")
+            if self._inline_preview is not None:
+                self._inline_preview.set_message("Load a DFF model to preview it here.")
+            self.preview_info_var.set(
+                "Load a DFF file to see the model here. Drag to rotate, wheel to zoom.")
+        else:
+            self.col_path = ""
+            self.opt_col.set(False)
+        self._after_files_changed()
+
+    def _render_chips(self):
+        if not hasattr(self, "chips_frame"):
+            return
+        try:
+            for w in self.chips_frame.winfo_children():
+                w.destroy()
+        except tk.TclError:
+            return
+        any_chip = False
+        for kind, path in (("TXD", self.txd_path), ("DFF", self.dff_path),
+                           ("COL", self.col_path)):
+            if not path or not os.path.isfile(path):
+                continue
+            any_chip = True
+            row = tk.Frame(self.chips_frame, bg=FIELD, highlightthickness=1,
+                           highlightbackground=BORDER)
+            row.pack(fill="x", pady=3)
+            size_mb = os.path.getsize(path) / (1024 * 1024)
+            tk.Label(row, text=kind, bg=FIELD, fg=ACCENT, font=(FONT_BOLD, 9),
+                     width=4, anchor="w").pack(side="left", padx=(8, 4), pady=5)
+            tk.Label(row, text=os.path.basename(path), bg=FIELD, fg=TEXT,
+                     font=(FONT, 9)).pack(side="left")
+            tk.Label(row, text="  %.2f MB" % size_mb, bg=FIELD, fg=DIM,
+                     font=(FONT, 9)).pack(side="left")
+            if kind == "TXD" and size_mb > 10:
+                tk.Label(row, text=" >10 MB ", bg="#b45309", fg="#ffffff",
+                         font=(FONT_BOLD, 8)).pack(side="left", padx=(6, 0))
+            tk.Button(row, text="✕", command=lambda k=kind: self._clear_file(k),
+                      bg=FIELD, fg=DIM, activebackground="#1b2838",
+                      activeforeground=TEXT, relief="flat", bd=0,
+                      highlightthickness=0, cursor="hand2", font=(FONT, 9),
+                      padx=6).pack(side="right", padx=4)
+        if not any_chip:
+            tk.Label(self.chips_frame, text="No files loaded yet.", bg=PANEL,
+                     fg="#5f7184", font=(FONT, 9), anchor="w").pack(fill="x")
+
+    def _update_warnings(self):
+        msgs = []
+        if self.txd_path and self.dff_path:
+            t = os.path.splitext(os.path.basename(self.txd_path))[0].lower()
+            d = os.path.splitext(os.path.basename(self.dff_path))[0].lower()
+            if t != d:
+                msgs.append("TXD and DFF file names do not match (%s vs %s)." % (
+                    os.path.basename(self.txd_path), os.path.basename(self.dff_path)))
+        if (self.txd_path and os.path.isfile(self.txd_path) and
+                os.path.getsize(self.txd_path) > 10 * 1024 * 1024):
+            msgs.append("TXD is larger than 10 MB. Large textures can slow down or break loading in MTA.")
+        if self.opt_col.get() and not (self.col_path and os.path.isfile(self.col_path)):
+            msgs.append("The .col collision option is on, but no COL file is loaded.")
+        try:
+            self.warn_label.configure(text="\n".join(msgs))
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _auto_match_from_files(self):
+        stem = ""
+        for p in (self.dff_path, self.txd_path, self.col_path):
+            if p:
+                stem = os.path.splitext(os.path.basename(p))[0]
+                break
+        key = re.sub(r"[^a-z0-9]", "", stem.lower())
+        if not key:
+            return
+        for cat, items in md.CATEGORY_LISTS.items():
+            for vid, name in items:
+                if re.sub(r"[^a-z0-9]", "", name.lower()) == key:
+                    self.type_var.set(cat)
+                    self._on_type_change()
+                    self.search_var.set(name)
+                    self.selected_target = (vid, name)
+                    idx = None
+                    for i, item in enumerate(self.filtered):
+                        if item[0] == vid and item[1] == name:
+                            idx = i
+                            break
+                    if idx is not None:
+                        self.model_list.selection_clear(0, "end")
+                        self.model_list.selection_set(idx)
+                        self.model_list.see(idx)
+                        self.model_list.activate(idx)
+                    self.picked_label.configure(
+                        text=f"Selected: {name}  ·  ID {vid}", fg=GREEN)
+                    self.name_var.set(name)
+                    self._update_summary()
+                    self._set_status(
+                        f"Auto-matched model: {name} (ID {vid}) from the file name.")
+                    return
+
+    def _after_files_changed(self):
+        self._render_chips()
+        self._auto_match_from_files()
+        self._update_warnings()
+        try:
+            self._bind_mousewheel_recursive(self.chips_frame)
+        except Exception:
+            pass
+
+    def _update_texture_tab(self):
+        try:
+            if not hasattr(self, "texture_info_var"):
+                return
+            if self.txd_path and os.path.isfile(self.txd_path):
+                size_mb = os.path.getsize(self.txd_path) / (1024 * 1024)
+                self.texture_info_var.set(
+                    "%s\n%.2f MB\n\nUse the TXD Viewer in the sidebar for the full "
+                    "texture list." % (os.path.basename(self.txd_path), size_mb))
+            else:
+                self.texture_info_var.set("Pick a TXD file to see its textures.")
+        except tk.TclError:
+            pass
+
+    def _open_output_folder(self):
+        out = (self.settings.get("output_dir") or "").strip()
+        if not out or not os.path.isdir(out):
+            d = filedialog.askdirectory(parent=self.root,
+                                        title="Choose the resources folder",
+                                        initialdir=os.path.expanduser("~/Desktop"))
+            if not d:
+                return
+            out = d
+            self.settings.set("output_dir", out)
+            self.settings.save()
+        self._open_folder(out)
+
+    def _open_folder(self, folder):
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(folder)
+            else:
+                import subprocess
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as exc:
+            self._set_status("Could not open the folder: %s" % exc, RED)
 
     def _set_preview_info(self, text):
         self.preview_info_var.set(text)
@@ -1500,6 +2130,81 @@ class BuilderApp:
             self.status_label.configure(fg=color or DIM)
         except tk.TclError:
             pass
+
+    # ---------------- post-save toast ----------------
+    def _show_toast(self, res_name, folder):
+        if self._toast_bar is not None:
+            try:
+                self._toast_bar.destroy()
+            except tk.TclError:
+                pass
+            self._toast_bar = None
+        bar = tk.Frame(self.root, bg=PANEL, highlightthickness=1,
+                       highlightbackground=ACCENT)
+        self._toast_bar = bar
+        inner = tk.Frame(bar, bg=PANEL)
+        inner.pack(fill="x", padx=14, pady=10)
+        tk.Label(inner, text=f"Saved {res_name}", bg=PANEL, fg=GREEN,
+                 font=(FONT_BOLD, 10)).pack(side="left", padx=(0, 12))
+
+        def copy(text):
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(text)
+                self._set_status("Copied: " + text, GREEN)
+            except tk.TclError:
+                pass
+
+        tk.Button(inner, text="✕", command=self._hide_toast, bg=PANEL, fg=DIM,
+                  activebackground="#1b2838", activeforeground=TEXT, relief="flat",
+                  bd=0, highlightthickness=0, cursor="hand2", font=(FONT, 9),
+                  padx=6).pack(side="right")
+        self._btn(inner, "Copy mtaserver.conf line",
+                  lambda: copy('<resource src="%s" startup="1" protected="0" />' % res_name),
+                  kind="ghost", padx=10, pady=5, font=(FONT, 9)).pack(
+            side="right", padx=(6, 0))
+        self._btn(inner, 'Copy "start %s"' % res_name,
+                  lambda: copy("start %s" % res_name),
+                  kind="ghost", padx=10, pady=5, font=(FONT, 9)).pack(
+            side="right", padx=(6, 0))
+        self._btn(inner, "Open Folder", lambda: self._open_folder(folder),
+                  kind="outline", padx=10, pady=5, font=(FONT, 9)).pack(
+            side="right", padx=(6, 0))
+        try:
+            bar.place(relx=0.5, rely=1.0, anchor="s", y=90)
+            bar.lift()
+        except tk.TclError:
+            return
+
+        def slide(step=0):
+            try:
+                if not bar.winfo_exists():
+                    return
+                t = min(1.0, step / 8.0)
+                e = 1 - (1 - t) ** 3
+                bar.place(relx=0.5, rely=1.0, anchor="s",
+                          y=int(round(90 - (90 + 18) * e)))
+                if step < 8:
+                    self.root.after(16, lambda: slide(step + 1))
+            except tk.TclError:
+                pass
+
+        slide()
+        try:
+            self.root.after(9000, lambda b=bar: self._hide_toast(b))
+        except tk.TclError:
+            pass
+
+    def _hide_toast(self, bar=None):
+        target = bar if bar is not None else self._toast_bar
+        if target is None:
+            return
+        try:
+            target.destroy()
+        except tk.TclError:
+            pass
+        if target is self._toast_bar:
+            self._toast_bar = None
 
     # ---------------- settings (in-app pop-up) ----------------
     def _build_settings_view(self):
@@ -1584,7 +2289,7 @@ class BuilderApp:
                   image=self._icon("browse"), compound="left").pack(
             side="right", padx=(8, 0))
 
-        tk.Checkbutton(b, text="Ask to open the folder after save",
+        tk.Checkbutton(b, text="Open the folder after save",
                        variable=self.s_open, bg=PANEL, fg=TEXT,
                        selectcolor=FIELD, activebackground=PANEL,
                        activeforeground=TEXT, highlightthickness=0, bd=0,
@@ -2064,6 +2769,12 @@ class BuilderApp:
         state = {
             "txd_path": self.txd_path,
             "dff_path": self.dff_path,
+            "col_path": self.col_path,
+            "view": getattr(self, "_view", "builder"),
+            "opt_zip": bool(self.opt_zip.get()) if hasattr(self, "opt_zip") else False,
+            "opt_nocache": bool(self.opt_nocache.get()) if hasattr(self, "opt_nocache") else False,
+            "opt_col": bool(self.opt_col.get()) if hasattr(self, "opt_col") else False,
+            "opt_mode": self.opt_mode.get() if hasattr(self, "opt_mode") else "replace",
             "type": self.type_var.get() if hasattr(self, "type_var") else md.CATEGORY_VEHICLES,
             "search": self.search_var.get() if hasattr(self, "search_var") else "",
             "custom_id": self.custom_id_var.get() if hasattr(self, "custom_id_var") else "",
@@ -2090,10 +2801,26 @@ class BuilderApp:
                 self._max_btn._paint(False)
         else:
             self.root.geometry(geom_state["geom"])
+        try:
+            self.opt_zip.set(state["opt_zip"])
+            self.opt_nocache.set(state["opt_nocache"])
+            self.opt_mode.set(state["opt_mode"])
+            self._show_view(state["view"])
+        except Exception:
+            pass
         if state["txd_path"] and os.path.isfile(state["txd_path"]):
             self._set_txd(state["txd_path"])
         if state["dff_path"] and os.path.isfile(state["dff_path"]):
             self._set_dff(state["dff_path"])
+        if state["col_path"] and os.path.isfile(state["col_path"]):
+            self._set_col(state["col_path"])
+        try:
+            self.opt_col.set(state["opt_col"])
+        except Exception:
+            pass
+        self._render_chips()
+        self._update_warnings()
+        self._update_texture_tab()
         try:
             self.type_var.set(state["type"])
             self._on_type_change()
@@ -2399,6 +3126,12 @@ class BuilderApp:
         if not self.dff_path or not os.path.isfile(self.dff_path):
             messagebox.showwarning(APP_TITLE, "Choose a DFF file first.", parent=self.root)
             return
+        use_col = bool(self.opt_col.get())
+        if use_col and (not self.col_path or not os.path.isfile(self.col_path)):
+            messagebox.showwarning(APP_TITLE,
+                                   "The .col collision option is on. Add a COL file or turn the option off.",
+                                   parent=self.root)
+            return
         if not self.selected_target:
             messagebox.showwarning(APP_TITLE, "Pick the model to replace from the list.",
                                    parent=self.root)
@@ -2458,9 +3191,21 @@ class BuilderApp:
                 return
 
         model_id, target_name = self.selected_target
+        cache = not bool(self.opt_nocache.get())
+        newmodels = (self.opt_mode.get() == "newmodels")
+        if self.type_var.get() == md.CATEGORY_VEHICLES:
+            model_type = "vehicle"
+        elif self.type_var.get() == md.CATEGORY_PEDS:
+            model_type = "ped"
+        else:
+            model_type = "object"
         try:
             create_resource(parent_dir, res_name, self.txd_path, self.dff_path,
-                            model_id, author, mod_name)
+                            model_id, author, mod_name,
+                            col_path=self.col_path if use_col else None,
+                            cache=cache, newmodels=newmodels, model_type=model_type)
+            if self.opt_zip.get():
+                zip_resource(folder)
         except Exception as exc:
             messagebox.showerror(APP_TITLE, f"Could not save the resource:\n{exc}",
                                  parent=self.root)
@@ -2468,28 +3213,21 @@ class BuilderApp:
 
         self._set_status(f"Saved: {folder}", GREEN)
         if self.settings.get("open_after_save"):
-            open_now = messagebox.askyesno(
-                APP_TITLE,
-                "Resource saved.\n\n"
-                f"Folder: {folder}\n"
-                f"Files: meta.xml, client.lua, {os.path.basename(self.txd_path)}, {os.path.basename(self.dff_path)}\n\n"
-                f"Replaces: {target_name} (ID {model_id})\n"
-                f"Mod name: {mod_name}\n"
-                f"Author: {author}\n\n"
-                "Open the folder now?",
-                parent=self.root,
-            )
-            if open_now:
-                try:
-                    os.startfile(folder)
-                except Exception:
-                    pass
-        else:
-            messagebox.showinfo(APP_TITLE, f"Resource saved to:\n{folder}", parent=self.root)
+            self._open_folder(folder)
+        self._show_toast(res_name, folder)
+
+
+def _make_root():
+    """Use TkinterDnD for native drag-and-drop when it is installed."""
+    try:
+        from tkinterdnd2 import TkinterDnD
+        return TkinterDnD.Tk()
+    except Exception:
+        return tk.Tk()
 
 
 def main():
-    root = tk.Tk()
+    root = _make_root()
     BuilderApp(root)
     root.mainloop()
 
