@@ -19,6 +19,6 @@
 The standalone `.exe` is unsigned. Check the hash after download.
 
 ```text
-89d39622c003dd27a8befca07da91fe19e4e334c21cfb9d0b4775d7923265f32  MTAModelForge.exe
-b24efcea9a65f7430cd27d7d1eeac29b62c06c64c7068c6bfbd0c2b424071727  MTAModelForge-Setup-2.0.0.exe
+34f27b8427c35e34b7d2b2d0bb13859be9ed727c28e101c4bccd779c5c368c4b  MTAModelForge.exe
+183e4f47991d4c190b000fce6944afab180dd2ae4785290835140cca31e75df2  MTAModelForge-Setup-2.0.0.exe
 ```
