@@ -18,6 +18,25 @@ engineReplaceModel generator, DFF preview, TXD DFF resource generator, Model Mod
 
 > **Note: this whole app was made by an AI.**
 
+## New: report a problem to us, the developer
+
+You can now report a bug or ask for a feature from inside the app.
+Open **Settings** and click the new **Report a Problem** button (both builds).
+It opens the Report a Problem page:
+
+1. Write a subject and a description. Add your name or contact if you want a reply.
+2. Attach files if they help (logs, screenshots, model files).
+3. Click **Open GitHub Issue**. The app opens a pre-filled public GitHub issue in your browser;
+   press **Submit new issue** there to send it to the developer. The app cannot post the issue
+   for you because GitHub needs your own login. You can also **Save ZIP** and send the report
+   file directly.
+
+Every report has an **Edition** line in `App Info`: `- Edition: Full` from the full app and
+`- Edition: Lite` from the Lite app. Both builds live in the same repository, and this line
+shows which build sent the report.
+
+![Report a Problem demo: open Settings, click Report a Problem, fill the form and click Open GitHub Issue](screenshots/report-demo.gif)
+
 ## Two builds from one code base
 
 - **Full app** — `app_qt.py` (`MTAModelForgeQt.exe`). Frameless window, sidebar with icons, three
@@ -72,6 +91,26 @@ python -m PyInstaller --clean --noconfirm ModelModForgeQtLite.spec
 The exes go to `dist/`. Both specs exclude unused Qt modules and binaries (WebEngine, QML, network,
 PDF, software OpenGL, media codecs) and use UPX compression when UPX is on the PATH. Expected sizes:
 about 28 MB (full) and 26 MB (lite).
+
+## Screenshots
+
+Full app:
+
+![Full app Builder with model, 3D preview and stats](screenshots/screenshot-full-builder.png)
+
+![Full app Settings with Update check and the new Report a Problem card](screenshots/screenshot-full-settings.png)
+
+![Full app Report a Problem page with a filled test report and an attached log file](screenshots/screenshot-full-report.png)
+
+Lite app (plain black build, less memory):
+
+![Lite app tour: Builder, Pack Builder, Resources, TXD Viewer, Handling, Report a Problem and Settings](screenshots/lite-demo.gif)
+
+![Lite app Builder with model and 3D preview](screenshots/screenshot-lite-builder.png)
+
+![Lite app Report a Problem page with a filled test report](screenshots/screenshot-lite-report.png)
+
+![Lite app Settings with Update check and the Report a Problem button](screenshots/screenshot-lite-settings.png)
 
 ## Files
 
