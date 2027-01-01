@@ -1,0 +1,4 @@
+# PySide6 test bench requirements (v2.0.0 port)
+# Python 3.10+
+pyside6
+pyinstaller
