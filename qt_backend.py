@@ -863,7 +863,8 @@ REPORT_MAX_FILE_BYTES = 25 * 1024 * 1024
 
 
 def build_github_issue_url(subject, description="", contact="", files=None,
-                           app_version=APP_VERSION, build_mode="", os_version=""):
+                           app_version=APP_VERSION, build_mode="", os_version="",
+                           edition="Full"):
     files = list(files or [])
     lines = ["## What happened", description.strip() or "(none)", ""]
     lines += ["## Contact", contact.strip() or "(none)", ""]
@@ -872,6 +873,7 @@ def build_github_issue_url(subject, description="", contact="", files=None,
     lines.append("")
     lines += ["## App Info",
               "- App version: %s" % app_version,
+              "- Edition: %s" % (edition or "Full"),
               "- Build mode: %s" % (build_mode or "unknown"),
               "- OS: %s" % (os_version or "unknown"),
               ""]

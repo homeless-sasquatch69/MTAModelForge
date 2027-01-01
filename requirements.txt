@@ -1,6 +1,0 @@
-# Required for MTA Model Forge
-pillow
-pyinstaller
-
-# Optional: drag-and-drop on non-Windows systems. Windows uses the built-in native handler.
-# tkinterdnd2

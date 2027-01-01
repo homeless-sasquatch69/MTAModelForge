@@ -2250,6 +2250,7 @@ class ReportPage(PageBase):
             self.files,
             build_mode=build_mode,
             os_version=platform.platform(),
+            edition="Full",
         )
 
     def _open_issue(self) -> None:
@@ -2365,6 +2366,18 @@ class SettingsPage(PageBase):
                                         lambda: self.ui.check_updates(False)))
         check_row.addStretch(1)
         cv.addLayout(check_row)
+        col.addWidget(card)
+
+        card, cv = make_card("SUPPORT", "report a problem")
+        sh = QLabel("Found a bug or want to ask for a feature? Open the report page.")
+        sh.setObjectName("muted")
+        sh.setWordWrap(True)
+        cv.addWidget(sh)
+        srow = QHBoxLayout()
+        srow.addWidget(make_button("Report a Problem", "outline", "info",
+                                   lambda: self.ui.show_page("report")))
+        srow.addStretch(1)
+        cv.addLayout(srow)
         col.addWidget(card)
 
         # ---- APPEARANCE ----
