@@ -1,4 +1,7 @@
-# PySide6 test bench requirements (v2.0.0 port)
+# PySide6 desktop UI requirements (v2.0.0 port)
 # Python 3.10+
-pyside6
+# PySide6-Essentials includes QtCore, QtGui and QtWidgets (about 79 MB download).
+# It skips the PySide6 Addons package (about 39 MB) that the app does not use.
+PySide6-Essentials>=6.6
+# Only needed to build the .exe installer:
 pyinstaller
