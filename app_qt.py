@@ -188,6 +188,34 @@ def switch_row(ui, toggle, text: str) -> QWidget:
     return row
 
 
+def model_thumb_pixmap(path: str, max_width: int = 320, max_height: int = 120,
+                       dpr: float = 1.0) -> Optional[QPixmap]:
+    """Load a model thumbnail at the best quality for the screen."""
+    if not path:
+        return None
+    img = QImage(path)
+    if img.isNull() or img.width() <= 0 or img.height() <= 0:
+        return None
+    w, h = img.width(), img.height()
+    if h <= 40:
+        # Tiny vehicle / weapon sprites: enlarge up to 3x so they stay clear.
+        scale = min(3.0, max_height / h, max_width / w)
+    elif h > max_height:
+        scale = max_height / h
+    else:
+        scale = 1.0
+    if w * scale > max_width:
+        scale = max_width / w
+    dpr = max(1.0, float(dpr or 1.0))
+    tw = max(1, int(round(w * scale * dpr)))
+    th = max(1, int(round(h * scale * dpr)))
+    out = img.scaled(tw, th, Qt.AspectRatioMode.IgnoreAspectRatio,
+                     Qt.TransformationMode.SmoothTransformation)
+    pm = QPixmap.fromImage(out)
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
 def fmt_size(size: int) -> str:
     if size >= 1024 * 1024 * 1024:
         return "%.2f GB" % (size / (1024.0 ** 3))
@@ -234,6 +262,7 @@ QFrame#card { background-color: $PANEL; border: 1px solid $BORDER; border-radius
 QFrame#chip, QFrame#row_card { background-color: $PANEL; border: 1px solid $BORDER; border-radius: 8px; }
 QFrame#chip { background-color: $FIELD; }
 QFrame#drop_zone { background-color: $FIELD; border: 1px dashed $BORDER; border-radius: 10px; }
+QFrame#thumb_box { background-color: $FIELD; border: 1px solid $BORDER; border-radius: 8px; }
 QFrame#drop_zone[dragging="true"] { border: 1px solid $ACCENT; background-color: $PANEL_ALT; }
 QFrame#sidebar { background-color: $SIDEBAR_BG; border-right: 1px solid $BORDER; }
 QFrame#title_bar { background-color: $SIDEBAR_BG; border-bottom: 1px solid $BORDER; }
@@ -712,10 +741,16 @@ class BuilderPage(PageBase):
 
         self.picked_label = QLabel("No model selected yet")
         cv.addWidget(self.picked_label)
+        self.thumb_frame = QFrame()
+        self.thumb_frame.setObjectName("thumb_box")
+        self.thumb_frame.setFixedHeight(120)
+        tf_lay = QVBoxLayout(self.thumb_frame)
+        tf_lay.setContentsMargins(8, 8, 8, 8)
         self.thumb_label = QLabel()
-        self.thumb_label.setFixedSize(96, 96)
-        self.thumb_label.setVisible(False)
-        cv.addWidget(self.thumb_label)
+        self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tf_lay.addWidget(self.thumb_label)
+        self.thumb_frame.setVisible(False)
+        cv.addWidget(self.thumb_frame)
         credit = QLabel("Images: MTA Wiki (wiki.multitheftauto.com)")
         credit.setObjectName("credit")
         cv.addWidget(credit)
@@ -998,7 +1033,7 @@ class BuilderPage(PageBase):
         self.model_list.clear()
         self.model_list.blockSignals(False)
         self._set_picked("No model selected yet", False)
-        self.thumb_label.setVisible(False)
+        self.thumb_frame.setVisible(False)
         self._update_texture_tab()
         self._render_chips()
         self._update_warnings()
@@ -1105,7 +1140,7 @@ class BuilderPage(PageBase):
     def _on_type_change(self, *_args) -> None:
         cat = self.type_combo.currentText()
         self.selected_target = None
-        self.thumb_label.setVisible(False)
+        self.thumb_frame.setVisible(False)
         custom = (cat == md.CATEGORY_CUSTOM)
         self.custom_row.setVisible(custom)
         self.search_edit.setEnabled(not custom)
@@ -1139,18 +1174,16 @@ class BuilderPage(PageBase):
         self.selected_target = (vid, name)
         self._set_picked("Selected: %s  ·  ID %s" % (name, vid), True)
         path = qb.thumb_path(vid)
-        pm = QPixmap(path) if path else QPixmap()
-        if not pm.isNull():
-            self.thumb_label.setPixmap(pm.scaled(
-                96, 96, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation))
-            self.thumb_label.setVisible(True)
+        pm = model_thumb_pixmap(path, 320, 104, self.devicePixelRatioF())
+        if pm is not None and not pm.isNull():
+            self.thumb_label.setPixmap(pm)
+            self.thumb_frame.setVisible(True)
         else:
-            self.thumb_label.setVisible(False)
+            self.thumb_frame.setVisible(False)
         self._update_summary()
 
     def _on_custom_id(self, *_args) -> None:
-        self.thumb_label.setVisible(False)
+        self.thumb_frame.setVisible(False)
         txt = self.custom_id_edit.text().strip()
         if txt.isdigit():
             vid = int(txt)
@@ -1959,9 +1992,13 @@ class TxdPage(PageBase):
         img = QImage(data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
         if img.isNull():
             return None
-        return QPixmap.fromImage(img).scaled(
-            96, 96, Qt.AspectRatioMode.KeepAspectRatio,
+        dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        size = int(round(96 * dpr))
+        pm = QPixmap.fromImage(img).scaled(
+            size, size, Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation)
+        pm.setDevicePixelRatio(dpr)
+        return pm
 
 
 # ---------------------------------------------------------------------------
