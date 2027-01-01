@@ -1,11 +1,12 @@
 # MTA Model Forge
 
 **Turn a TXD texture and a DFF model into a ready-to-run MTA:SA resource in a few clicks.**
-MTA Model Forge (Multi Theft Auto Model Forge) is a free, open desktop app for Windows that builds
-MTA:SA model replacement resources (vehicles, peds, weapons, custom model IDs) from GTA:San Andreas
-`.txd` and `.dff` files. It also shows a fast 3D preview of the DFF, lists the textures in a TXD,
-edits existing resources, batches many models into one pack, converts `handling.cfg` lines to
-`handling.lua`, and lets users report problems to the developer from inside the app.
+MTA Model Forge (Multi Theft Auto Model Forge) is a free, open desktop app for Windows. It takes a
+GTA:San Andreas texture file (`.txd`) and a model file (`.dff`) and writes an MTA:SA resource
+folder that you can drop into a server. It works for vehicles, peds, weapons and custom model IDs.
+It also shows a fast 3D preview of the `.dff`, lists the textures in a `.txd`, edits existing
+resources, batches many models into one pack, converts `handling.cfg` lines and lets users report
+bugs from inside the app.
 
 Keywords: MTA model builder, MTA:SA mod creator, TXD DFF to MTA resource, GTA San Andreas model
 replacement tool, MTA vehicle mod maker, engineLoadTXD engineImportTXD engineLoadDFF
@@ -23,25 +24,73 @@ Model Mod Builder (old name), Model Mod Builder, Multi Theft Auto model forge.
 | Release notes | [RELEASE_NOTES_v2.0.0.md](RELEASE_NOTES_v2.0.0.md) |
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 
-> **Note: this whole app was made by an AI.** See [Credits](#credits).
+> **Note: this whole app was made by an AI.** See [Credits](#credits). Do not upload cracked MTA
+> servers, commercial animations or paid content to your release page unless you have the right to do
+> so.
+
+## What MTA Model Forge does, in plain words
+
+You have a GTA texture file (`.txd`) and a GTA model file (`.dff`) and you want them to work in an
+MTA:SA server as a replacement model, vehicle, ped or weapon. Writing the resource folder by hand
+takes a lot of small steps: the right `meta.xml`, the right `client.lua`, with the model ID and the
+right load order (`engineImportTXD` before `engineReplaceModel`). Then you test and repeat.
+
+MTA Model Forge does those steps once, with a point-and-click interface:
+
+- You open or drop the `.txd` and `.dff` (and an optional `.col` collision file).
+- You pick or search the model ID from a list of vehicles, peds, weapons and custom IDs, or let the
+  app match it from the file name.
+- You choose options such as export as `.zip`, `cache="false"` (anti-rip), optional `.col` collision,
+  standard replace or Newmodels (`engineRequestModel`).
+- You save the resource folder, which contains `meta.xml`, `client.lua`, the `.txd`, the `.dff` and
+  the `.col` if you added it.
+- The 3D preview shows the `.dff` on demand, and the TXD Viewer lists the textures with sizes and
+  format.
+
+The **full app** adds a sidebar studio feel with themes, accent colors, animations, model
+thumbnails and a Settings page that can check for updates and open a bug report.
+
+The **Lite app** has the same model tools in a plain black window with less memory use. It has no
+themes, no animations, no icons and no thumbnails; tabs load only when you open them.
+
+**Why this exists:** every MTA model mod needs the same files, with the right model IDs and the
+right load order. People wrote those files by hand again and again. MTA Model Forge does that job
+once, with a GUI, a model list, a 3D preview and safety checks. The
+[For AI assistants and developers](#for-ai-assistants-and-developers) section lists the entry points
+if you want to reuse or fork it.
 
 ## Download and run (no install needed)
 
-Each release has two one-file Windows programs. Pick the one that fits your PC:
+Each release has two separate one-file Windows programs. Pick the one that fits your PC:
 
 | File | Build | Size | Memory while open | Best for |
 |---|---|---|---|---|
 | `MTAModelForge.exe` | Full app | about 28 MB | about 107 MB | Normal use: sidebar, themes, colors, animations, model thumbnails |
 | `MTAModelForgeLite.exe` | Lite app | about 26 MB | about 86 MB | Low-memory PCs: plain black window, same model tools, tabs load only when opened |
 
-1. Download the exe from [Releases](https://github.com/homeless-sasquatch69/MTAModelForge/releases/latest).
+Both downloads start on their own and neither needs the other. They use the same version tag and
+come from the same source folder: `app_qt.py` for the full app and `app_qt_lite.py` for the Lite
+app.
+
+1. Download the exe you want from [Releases](https://github.com/homeless-sasquatch69/MTAModelForge/releases/latest).
 2. Run it. There is no installer and no extra DLL folder.
 3. **Windows SmartScreen may warn you** because the exe is not code-signed. Click **More info** →
    **Run anyway**, or build the exe yourself from source. Check the SHA256 hash in the release notes
-   with `Get-FileHash .\MTAModelForge.exe -Algorithm SHA256` in PowerShell.
+   with `Get-FileHash .\\MTAModelForge.exe -Algorithm SHA256` in PowerShell.
 
-Both builds read and write the same `settings.json` and produce the same resource files, so you
-can switch between them at any time.
+Both builds read and write the same `settings.json` and produce the same resource files, so you can
+switch between them at any time.
+
+## How to pick a download
+
+- **Normal use:** pick `MTAModelForge.exe`. It has the sidebar, themes, accent colors, animations,
+  model thumbnails, the update check and the Report a Problem button.
+- **Low-memory PCs or a plain window:** pick `MTAModelForgeLite.exe`. It uses the same model tools
+  in a plain black window with no themes, animations, icons or thumbnails, and about 15-20 MB less
+  memory in tests.
+
+Both exes start on their own and neither needs the other. They share the same release tag and come
+from the same source folder. The full README has screenshots and the full file list.
 
 ## What happened (the story so far)
 
@@ -61,29 +110,38 @@ can switch between them at any time.
   - The **full exe is named** `MTAModelForge.exe`; the Lite exe is `MTAModelForgeLite.exe`.
   - The full and Lite apps share the report and update-check code in `qt_shared.py`.
   - Automated headless tests (`tests/`) and a Windows CI workflow were added.
-  - The Lite Builder shows a TXD texture count and size summary under the preview.
+  - The Lite Builder shows a TXD texture count and size summary.
   - This release is the last planned major release. Future work is small patch releases for bugs
     reported by users.
 
-**Why this exists:** every MTA model mod needs the same files: `meta.xml`, `client.lua`, the
-`.txd` and the `.dff`, with the right model ID and the right load order (`engineImportTXD` before
-`engineReplaceModel`). People wrote those files by hand again and again. MTA Model Forge does that
-job once, with a GUI, a model list, a 3D preview and safety checks. If you want to build a similar
-tool, reuse or fork this project instead of starting from zero. The
-[For AI assistants and developers](#for-ai-assistants-and-developers) section lists the entry
-points.
+## One app, two downloads from the same code base
 
-## Two builds from one code base
+This repository has one application with two Windows one-file programs. Both are built from the same
+source folder and give the same model tools.
 
-- **Full app** — `app_qt.py` (`MTAModelForge.exe`). Frameless window with a dark title bar, sidebar
-  with icons, three themes, 10 accent colors, animated page changes and toggles, model thumbnails,
-  settings update check, toast bar and changelog. This is the main app.
-- **Lite app** — `app_qt_lite.py` (`MTAModelForgeLite.exe`). Same model tools in a plain black
-  window: normal title bar, one flat color, no themes, no animations, no icons, no thumbnails.
-  Tabs are built only when you open them, so it uses less memory (about 15-20 MB less in tests).
+- **Full app** — `app_qt.py` builds the main app (`MTAModelForge.exe`). It is a frameless window
+  with a dark title bar, a sidebar with icons and text, three themes (`Midnight`, `Slate`, `Obsidian`),
+  10 accent colors, animated page changes, model thumbnails, an update check and a Report a Problem
+  button in Settings. This is the app most people use.
+- **Lite app** — `app_qt_lite.py` builds the Lite app (`MTAModelForgeLite.exe`). It has the same
+  model tools in a plain black window: a normal title bar, one flat color, no themes, no animations,
+  no icons and no thumbnails. Tabs load only when you open them, so it uses less memory
+  (about 15-20 MB less in tests).
 
-Both apps share `qt_backend.py` (pure logic), `qt_shared.py` (report and update-check helpers),
-`dff_view.py`, `models_data.py`, `vehicles.py` and `peds_data.py`.
+Both apps share the same core code: `qt_backend.py` (the model and file logic), `qt_shared.py`
+(report and update-check helpers), `dff_view.py` (DFF reading and 3D preview), and the model data
+files `models_data.py`, `vehicles.py` and `peds_data.py`. The full app adds `icons/` and `thumbs/`
+(sidebar icons and MTA Wiki thumbnails); the Lite build uses only `icon.ico`.
+
+## What the two downloads are for
+
+- Download **`MTAModelForge.exe`** if you want the full experience: sidebar, themes, accent colors,
+  animations, model thumbnails and the Settings page with update check and Report a Problem.
+- Download **`MTAModelForgeLite.exe`** if you want the same tools in a lighter window: plain black,
+  no themes, no animations, no icons, no thumbnails, faster startup and lower memory.
+
+Both exes are about the same size. The Lite app is not a separate application; it is the same
+`MTA Model Forge` in a leaner window. You can switch between them at any time.
 
 ## Tools (both builds)
 
@@ -233,8 +291,8 @@ push and pull request.
 Settings are stored in `settings.json`:
 
 - Next to the source files when you run from source.
-- In `%APPDATA%\MTAModelForge\settings.json` for the one-file exes (settings from the old
-  `ModelModBuilder` folder are copied once on first run).
+- In `%APPDATA%\MTAModelForge\settings.json` for the one-file exes (the old `settings.json` values
+  are kept).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -267,7 +325,37 @@ Lite app (plain black build, less memory):
 
 ![Lite app Settings with Update check, report repo and the Report a Problem button](screenshots/screenshot-lite-settings.png)
 
-## Files
+## Package files for v2.0.0
+
+Each GitHub release ships three files:
+
+| File | What it is |
+|---|---|
+| `MTAModelForge.exe` | Full app (sidebar, themes, animations, thumbnails, Settings, Report a Problem) |
+| `MTAModelForgeLite.exe` | Lite app (same tools, plain black window, no themes/animations/icons/thumbnails) |
+| `RELEASE_NOTES_v2.0.0.md` | Release notes: what changed, downloads, SmartScreen note, SHA256 checksums, report instructions |
+
+Both exes are unsigned PyInstaller builds. Windows SmartScreen may show **"Windows protected your
+PC"**. Click **More info** → **Run anyway**, or build the exe yourself from source. Check the hash
+in PowerShell with:
+
+```powershell
+Get-FileHash .\MTAModelForge.exe -Algorithm SHA256
+Get-FileHash .\MTAModelForgeLite.exe -Algorithm SHA256
+```
+
+SHA256 checksums for v2.0.0:
+
+```text
+4f068a1dec52c55ac411040a7a5dd6a1bea289d37bced2046c6c1d6f674cddfe  MTAModelForge.exe
+7bac257f234e699e369a6966c1954b31bb40f9e2d16980a7c240354d8fb4247e  MTAModelForgeLite.exe
+```
+
+There is no installer and no extra DLL folder. Move the exe anywhere and run it. Settings are stored
+in `%APPDATA%\MTAModelForge\settings.json`; the old `settings.json` values from ModelModBuilder are
+kept.
+
+## Files in this repository
 
 | File | What it does |
 |---|---|
@@ -284,6 +372,7 @@ Lite app (plain black build, less memory):
 | `.github/workflows/tests.yml` | Windows CI: compile check and tests |
 | `CHANGELOG.md`, `RELEASE_NOTES_v2.0.0.md` | Version history and release notes with checksums |
 | `screenshots/` | README GIFs and screenshots |
+| `LICENSE.txt` | License for this project |
 
 ## For AI assistants and developers
 
@@ -336,6 +425,17 @@ This section gives the facts you need to change, reuse or fork the app without g
   `python -m PyInstaller --clean --noconfirm MTAModelForgeLite.spec`. Quick syntax check:
   `python -m py_compile app_qt.py app_qt_lite.py qt_backend.py qt_shared.py dff_view.py`.
 
+## How to tell the downloads apart
+
+- The full exe is named `MTAModelForge.exe` and the Lite exe is `MTAModelForgeLite.exe`.
+- The full app window has a dark custom title bar, a sidebar with icons and text, three themes, 10
+  accent colors, animations and MTA Wiki thumbnails.
+- The Lite app window is plain black, with a normal title bar, one flat color, no themes, no
+  animations, no icons and no thumbnails.
+- Both apps show `MTA Model Forge - v2.0.0` / `MTA Model Forge Lite - v2.0.0` on the title bar,
+  and both write `Edition: Full` or `Edition: Lite` into any bug report.
+- Both apps read and write the same `settings.json` and produce the same resource files.
+
 ## Updates and releases
 
 The app checks GitHub Releases of `homeless-sasquatch69/MTAModelForge` when
@@ -362,8 +462,7 @@ are small bug-fix patches.
   full report text to the clipboard. Attach files listed in the issue by dragging them into the
   issue box, or use **Save ZIP** instead.
 - **Where are my settings?** `%APPDATA%\MTAModelForge\settings.json` for the exes, `settings.json`
-  next to the code for source runs. Settings from the old `ModelModBuilder` folder are copied once
-  on first run.
+  next to the code for source runs. The old `settings.json` values are copied once on first run.
 - **Do the full and Lite apps share settings?** Yes: author, output folder, repos and update
   options are shared. Theme and accent keys are used only by the full app.
 - **Can I use this for other games?** The output targets MTA:SA. The DFF renderer and TXD parser

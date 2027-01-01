@@ -26,11 +26,26 @@ releases are small bug-fix patches.
   **Save ZIP**. The full report text is copied to the clipboard. Every report includes an
   `Edition: Full` or `Edition: Lite` line, so both builds report to the same repository and are
   easy to tell apart. The report repo can be changed in Settings.
-- **Update check in both builds:** Settings -> Update check works in the full and Lite apps and
+- **Update check in both builds:** Settings → Update check works in the full and Lite apps and
   reads GitHub Releases for the configured repo.
 - **Shared helpers, tests and CI:** report and update-check UI code lives in `qt_shared.py`.
   Headless tests are in `tests/` and `.github/workflows/tests.yml` runs them on Windows.
 - **Smaller Qt dependency:** `requirements-qt.txt` uses PySide6-Essentials only.
+
+## What this app is, in one paragraph
+
+MTA Model Forge (Multi Theft Auto Model Forge) is a free, open-source Windows desktop app. It takes
+a GTA:San Andreas texture file (`.txd`) and a model file (`.dff`) and writes a ready-to-run MTA:SA
+resource folder you can drop into a server. It works for vehicles, peds, weapons and custom model IDs
+and handles the small steps people usually do by hand: the correct `meta.xml`, the correct
+`client.lua`, the model ID and the right load order (`engineImportTXD` before `engineReplaceModel`).
+The full app adds a sidebar studio feel with themes, accent colors, animations, model thumbnails and
+a Settings page with update check and Report a Problem. The Lite app has the same tools in a plain
+black window with no themes, animations, icons or thumbnails, for PCs that need less memory.
+
+The two builds share the same source in one repository: `app_qt.py` is the full app and
+`app_qt_lite.py` is the Lite app. They both read and write the same `settings.json` and produce the
+same resource files. The full exe is `MTAModelForge.exe`; the Lite exe is `MTAModelForgeLite.exe`.
 
 ## Downloads
 
@@ -40,13 +55,24 @@ releases are small bug-fix patches.
 | `MTAModelForgeLite.exe` | Lite app | about 26.2 MB |
 
 Both are one-file Windows programs. There is no installer and no extra DLL folder. Move the exe
-anywhere and run it. Settings are stored in `%APPDATA%\MTAModelForge\settings.json`; old
-`settings.json` values are kept.
+anywhere and run it. Settings are stored in `%APPDATA%\MTAModelForge\settings.json`; the old
+`settings.json` values from ModelModBuilder are kept.
+
+## Larger downloads
+
+- Full app (recommended for normal use): `MTAModelForge.exe` — sidebar, themes, colors, model
+  thumbnails, animations and the Settings page with update check and Report a Problem.
+- Lite app: `MTAModelForgeLite.exe` — same tool set in a plain black window. No themes, no
+  animations, no icons and no thumbnails; tabs load only when you open them; about 15-20 MB less
+  memory in tests.
+
+Both downloads come from the same application, with the same release tag, and both are built from
+the same source files. The full README has a full description, screenshots and all the files.
 
 ## Windows warning and SHA256 checksums
 
 The exes are unsigned PyInstaller builds, so Windows SmartScreen may show **"Windows protected
-your PC"**. Click **More info** -> **Run anyway**, or build the exe yourself from source. Check the
+your PC"**. Click **More info** → **Run anyway**, or build the exe yourself from source. Check the
 download hash in PowerShell with:
 
 ```powershell
@@ -63,7 +89,7 @@ SHA256 checksums for v2.0.0:
 
 ## How to report a problem
 
-1. Open **Settings** -> **Report a Problem** (full app: bottom of the sidebar or the Settings card;
+1. Open **Settings** → **Report a Problem** (full app: bottom of the sidebar or the Settings card;
    Lite app: Settings tab).
 2. Write what happened and attach files if needed.
 3. Click **Open GitHub Issue** and press **Submit new issue** in the browser (GitHub needs your
