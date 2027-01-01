@@ -2767,10 +2767,16 @@ class MainWindow(QMainWindow):
             btn.setChecked(True)
 
         if self._page_anim is not None:
-            self._page_anim.stop()
+            try:
+                self._page_anim.stop()
+            except RuntimeError:
+                pass
             self._page_anim = None
         if self._anim_page is not None:
-            self._anim_page.setGraphicsEffect(None)
+            try:
+                self._anim_page.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
             self._anim_page = None
 
         self._workspace.setCurrentWidget(page)
@@ -2786,14 +2792,18 @@ class MainWindow(QMainWindow):
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        def _done(p=page):
+        def _done(a=anim, p=page):
             try:
                 p.setGraphicsEffect(None)
             except Exception:
                 pass
+            if self._page_anim is a:
+                self._page_anim = None
+            if self._anim_page is p:
+                self._anim_page = None
 
         anim.finished.connect(_done)
-        anim.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+        anim.start()
         self._page_anim = anim
         self._anim_page = page
 
