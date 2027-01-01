@@ -1,22 +1,24 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-# One-file PySide6 build for MTA Model Forge Lite 2.0.0.
-# Source run: python app_qt_lite.py
-# Build: python -m PyInstaller --clean --noconfirm ModelModForgeQtLite.spec
+# One-file PySide6 build for MTA Model Forge 2.0.0 (full app).
+# Source run: python app_qt.py
+# Build: python -m PyInstaller --clean --noconfirm MTAModelForge.spec
 #
-# Lite build: no icons folder and no thumbnails, only QtCore / QtGui /
-# QtWidgets. Unused Qt addon modules and binaries are excluded to keep
-# the one-file download small.
+# The app only uses QtCore, QtGui and QtWidgets. The spec excludes the Qt
+# addon modules and drops leftover binaries (software OpenGL, media codecs,
+# WebEngine, PDF, QML) so the one-file download stays small.
 
 import os
 
 app_dir = os.path.abspath(SPECPATH)
 
 a = Analysis(
-    ["app_qt_lite.py"],
+    ["app_qt.py"],
     pathex=[app_dir],
     binaries=[],
     datas=[
+        ("icons", "icons"),
+        ("thumbs", "thumbs"),
         ("icon.ico", "."),
     ],
     hiddenimports=[],
@@ -61,6 +63,8 @@ a = Analysis(
     optimize=0,
 )
 
+# Drop leftover binaries the app never uses (software OpenGL, media codecs,
+# WebEngine, PDF, QML, network and other Qt addon libraries).
 _DROP = (
     "opengl32sw.dll", "d3dcompiler_47.dll", "avcodec-", "avformat-",
     "avutil-", "swresample-", "swscale-", "Qt6WebEngine", "Qt6Pdf",
@@ -81,7 +85,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="MTAModelForgeLite",
+    name="MTAModelForge",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

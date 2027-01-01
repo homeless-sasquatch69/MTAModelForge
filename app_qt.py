@@ -1,24 +1,17 @@
-"""MTA Model Forge - PySide6 desktop UI (v2.0.0).
+"""MTA Model Forge - full PySide6 desktop UI (v2.0.0).
 
-Full PySide6 port of the Tkinter app. It keeps APP_VERSION at 2.0.0 and
-reuses the backend logic (DFF auto-repair, meta.xml / client.lua output,
-handling.cfg parsing, settings.json migration, resource and TXD parsing)
-through qt_backend.py without importing tkinter.
+Full-featured build: sidebar, themes, accent colors, animations and model
+thumbnails. Reuses qt_backend.py for output and parsing and qt_shared.py for
+the report and update-check helpers shared with the Lite app.
 
 Run:  python app_qt.py
 """
 from __future__ import annotations
 
-import json
 import os
-import platform
 import re
 import subprocess
 import sys
-import threading
-import urllib.request
-import webbrowser
-import zipfile
 from string import Template
 from typing import Dict, Optional
 
@@ -73,6 +66,7 @@ from PySide6.QtWidgets import (
 import dff_view
 import models_data as md
 import qt_backend as qb
+import qt_shared as qs
 from qt_backend import (
     ACCENT_PRESETS,
     APP_TITLE,
@@ -2241,26 +2235,32 @@ class ReportPage(PageBase):
         self.files = []
         self._render_files()
 
+    def _report_repo(self) -> str:
+        return qs.default_repo(self.ui.settings, "report_repo")
+
     def _build_report(self):
-        build_mode = "exe" if getattr(sys, "frozen", False) else "source"
-        return qb.build_github_issue_url(
+        return qs.prepare_report(
             self.subject_edit.text(),
             self.desc_edit.toPlainText(),
             self.contact_edit.text(),
             self.files,
-            build_mode=build_mode,
-            os_version=platform.platform(),
+            repo=self._report_repo(),
             edition="Full",
         )
 
     def _open_issue(self) -> None:
-        url, full_body, truncated = self._build_report()
-        QGuiApplication.clipboard().setText(full_body)
+        _url, _full_body, truncated = qs.open_github_issue(
+            self.subject_edit.text(),
+            self.desc_edit.toPlainText(),
+            self.contact_edit.text(),
+            self.files,
+            repo=self._report_repo(),
+            edition="Full",
+        )
         if truncated:
             self._set_status("Report URL was long. The full report text is copied to the clipboard.")
         else:
-            self._set_status("Opening GitHub issue in your browser...")
-        webbrowser.open(url)
+            self._set_status("Opening GitHub issue in your browser... Report text copied to clipboard.")
 
     def _save_zip(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -2269,15 +2269,16 @@ class ReportPage(PageBase):
             return
         if not path.lower().endswith(".zip"):
             path += ".zip"
-        _url, full_body, _trunc = self._build_report()
         try:
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("report.txt", full_body)
-                for p in self.files:
-                    try:
-                        zf.write(p, os.path.join("files", os.path.basename(p)))
-                    except OSError:
-                        pass
+            qs.save_report_zip(
+                path,
+                self.subject_edit.text(),
+                self.desc_edit.toPlainText(),
+                self.contact_edit.text(),
+                self.files,
+                repo=self._report_repo(),
+                edition="Full",
+            )
         except Exception as exc:
             QMessageBox.critical(self, APP_TITLE, "Could not save the ZIP:\n%s" % exc)
             return
@@ -2373,6 +2374,11 @@ class SettingsPage(PageBase):
         sh.setObjectName("muted")
         sh.setWordWrap(True)
         cv.addWidget(sh)
+        rrl = QLabel("Report repo (owner/name) — where Report a Problem opens issues")
+        rrl.setObjectName("dim")
+        cv.addWidget(rrl)
+        self.report_repo_edit = QLineEdit()
+        cv.addWidget(self.report_repo_edit)
         srow = QHBoxLayout()
         srow.addWidget(make_button("Report a Problem", "outline", "info",
                                    lambda: self.ui.show_page("report")))
@@ -2462,6 +2468,7 @@ class SettingsPage(PageBase):
         self.output_edit.setText(str(s.get("output_dir") or ""))
         self.open_toggle.setChecked(bool(s.get("open_after_save")))
         self.repo_edit.setText(str(s.get("update_repo") or ""))
+        self.report_repo_edit.setText(qs.default_repo(s, "report_repo"))
         self.auto_toggle.setChecked(bool(s.get("check_updates_on_start")))
         self._sel_theme = str(s.get("theme") or "Midnight")
         self._sel_accent = str(s.get("accent") or "#3b82f6")
@@ -2519,7 +2526,8 @@ class SettingsPage(PageBase):
         s.set("author", self.author_edit.text().strip())
         s.set("output_dir", self.output_edit.text().strip())
         s.set("open_after_save", bool(self.open_toggle.isChecked()))
-        s.set("update_repo", self.repo_edit.text().strip() or "homeless-sasquatch69/MTAModelForge")
+        s.set("update_repo", self.repo_edit.text().strip() or qb.DEFAULT_REPO)
+        s.set("report_repo", self.report_repo_edit.text().strip() or qb.DEFAULT_REPO)
         s.set("check_updates_on_start", bool(self.auto_toggle.isChecked()))
         s.set("theme", self._sel_theme)
         s.set("accent", self._sel_accent)
@@ -2528,34 +2536,6 @@ class SettingsPage(PageBase):
 
     def _cancel(self) -> None:
         self.sync_from_settings()
-
-
-# ---------------------------------------------------------------------------
-# GitHub release check (background thread, queued signal)
-# ---------------------------------------------------------------------------
-class ReleaseChecker(QObject):
-    finished = Signal(bool, str, str, str)  # ok, tag, url, error
-
-    def check(self, repo: str) -> None:
-        def run() -> None:
-            ok = False
-            tag = ""
-            url = ""
-            err = ""
-            try:
-                req = urllib.request.Request(
-                    "https://api.github.com/repos/%s/releases/latest" % repo,
-                    headers={"User-Agent": "MTAModelForge",
-                             "Accept": "application/vnd.github+json"})
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                tag = str(data.get("tag_name") or "")
-                url = str(data.get("html_url") or "")
-                ok = True
-            except Exception as exc:
-                err = str(exc)
-            self.finished.emit(ok, tag, url, err)
-        threading.Thread(target=run, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -2676,7 +2656,7 @@ class MainWindow(QMainWindow):
         self._anim_page = None
         self._toast = None
         self._update_silent = True
-        self._checker = ReleaseChecker(self)
+        self._checker = qs.ReleaseChecker(self, "MTAModelForge")
         self._checker.finished.connect(self._on_release_checked)
 
         self._build_ui()
@@ -2886,26 +2866,11 @@ class MainWindow(QMainWindow):
 
     def check_updates(self, silent: bool) -> None:
         self._update_silent = bool(silent)
-        repo = (self.settings.get("update_repo") or "").strip() or \
-            "homeless-sasquatch69/MTAModelForge"
-        self._checker.check(repo)
+        self._checker.check(qs.default_repo(self.settings, "update_repo"))
 
     def _on_release_checked(self, ok: bool, tag: str, url: str, err: str) -> None:
-        if not ok:
-            if not self._update_silent:
-                QMessageBox.warning(self, APP_TITLE,
-                                    "Could not check for updates:\n%s" % err)
-            return
-        if parse_version(tag) > parse_version(APP_VERSION):
-            answer = QMessageBox.question(
-                self, APP_TITLE,
-                "A new version is available: %s\n\nOpen the release page?" % tag,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if answer == QMessageBox.StandardButton.Yes and url:
-                webbrowser.open(url)
-        elif not self._update_silent:
-            QMessageBox.information(
-                self, APP_TITLE, "You have the latest version (v%s)." % APP_VERSION)
+        qs.handle_release_result(self, APP_TITLE, self._update_silent,
+                                 ok, tag, url, err)
 
     # ---------------- toast ----------------
     def show_toast(self, res_name: str, folder: Optional[str] = None) -> None:

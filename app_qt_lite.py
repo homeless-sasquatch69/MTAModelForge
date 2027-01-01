@@ -4,22 +4,17 @@ Same model tools as MTA Model Forge, in a plain black window:
 - Builder, Pack Builder, Resources, TXD Viewer, Handling, Report a Problem.
 - No themes, no accent colors, no animations, no custom title bar, no icons
   and no bundled model thumbnails. Tabs are built only when you open them.
-- Uses the same qt_backend.py logic, so output files are identical.
+- Uses qt_backend.py and qt_shared.py, so output files and reports match the
+  full app.
 
 Run:  python app_qt_lite.py
 """
 from __future__ import annotations
 
-import json
 import os
-import platform
 import re
 import subprocess
 import sys
-import threading
-import urllib.request
-import webbrowser
-import zipfile
 
 from PySide6.QtCore import QObject, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QImage, QPainter, QPen, QPixmap
@@ -50,7 +45,8 @@ from PySide6.QtWidgets import (
 import dff_view
 import models_data as md
 import qt_backend as qb
-from qt_backend import APP_VERSION, Settings, parse_version
+import qt_shared as qs
+from qt_backend import APP_VERSION, Settings
 
 APP_TITLE = "MTA Model Forge Lite"
 
@@ -434,6 +430,8 @@ class BuilderTab(QWidget):
         body.addLayout(right, 1)
         self.preview = Preview()
         right.addWidget(self.preview, 1)
+        self.txd_label = dim_label("TXD: no file chosen")
+        right.addWidget(self.txd_label)
         self.stats_label = dim_label("Triangles —  ·  Vertices —  ·  Parts —  ·  File size —")
         right.addWidget(self.stats_label)
         self.info_label = dim_label("Load a DFF file to preview it. Drag to rotate, wheel to zoom.")
@@ -523,6 +521,7 @@ class BuilderTab(QWidget):
         if handled:
             self._auto_match_from_files()
             self._update_warnings()
+            self._update_txd_info()
             base = os.path.basename(self.dff_path or self.txd_path or self.col_path or "")
             self._set_status("Files loaded: %s" % base)
         if unknown:
@@ -547,6 +546,21 @@ class BuilderTab(QWidget):
             self.stats_label.setText(
                 "Triangles —  ·  Vertices —  ·  Parts —  ·  File size %.2f MB" % size_mb)
             self.info_label.setText("Preview not available for this file. You can still save the mod.")
+
+    def _update_txd_info(self) -> None:
+        if not self.txd_path:
+            self.txd_label.setText("TXD: no file chosen")
+            return
+        try:
+            total_mb = os.path.getsize(self.txd_path) / (1024 * 1024)
+        except OSError:
+            total_mb = 0.0
+        try:
+            textures = qb.parse_txd(self.txd_path)
+        except Exception:
+            self.txd_label.setText("TXD: could not read file  ·  %.2f MB" % total_mb)
+            return
+        self.txd_label.setText("TXD: %d textures  ·  %.2f MB" % (len(textures), total_mb))
 
     def _update_warnings(self) -> None:
         msgs = []
@@ -582,6 +596,7 @@ class BuilderTab(QWidget):
         self.picked_label.setText("No model selected yet")
         self.picked_label.setStyleSheet("color: #9a9a9a;")
         self.preview.set_message("Load a DFF model to preview it here.")
+        self.txd_label.setText("TXD: no file chosen")
         self.stats_label.setText("Triangles —  ·  Vertices —  ·  Parts —  ·  File size —")
         self.info_label.setText("Load a DFF file to preview it. Drag to rotate, wheel to zoom.")
         self.warn_label.setVisible(False)
@@ -1598,26 +1613,32 @@ class ReportTab(QWidget):
         self.files = []
         self._render_files()
 
+    def _report_repo(self) -> str:
+        return qs.default_repo(self.win.settings, "report_repo")
+
     def _build_report(self):
-        build_mode = "exe" if getattr(sys, "frozen", False) else "source"
-        return qb.build_github_issue_url(
+        return qs.prepare_report(
             self.subject_edit.text(),
             self.desc_edit.toPlainText(),
             self.contact_edit.text(),
             self.files,
-            build_mode=build_mode,
-            os_version=platform.platform(),
+            repo=self._report_repo(),
             edition="Lite",
         )
 
     def _open_issue(self) -> None:
-        url, full_body, truncated = self._build_report()
-        QGuiApplication.clipboard().setText(full_body)
+        _url, _full_body, truncated = qs.open_github_issue(
+            self.subject_edit.text(),
+            self.desc_edit.toPlainText(),
+            self.contact_edit.text(),
+            self.files,
+            repo=self._report_repo(),
+            edition="Lite",
+        )
         if truncated:
             self.status_label.setText("Report URL was long. The full report text is copied to the clipboard.")
         else:
-            self.status_label.setText("Opening GitHub issue in your browser...")
-        webbrowser.open(url)
+            self.status_label.setText("Opening GitHub issue in your browser... Report text copied to clipboard.")
 
     def _save_zip(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -1626,15 +1647,16 @@ class ReportTab(QWidget):
             return
         if not path.lower().endswith(".zip"):
             path += ".zip"
-        _url, full_body, _trunc = self._build_report()
         try:
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("report.txt", full_body)
-                for p in self.files:
-                    try:
-                        zf.write(p, os.path.join("files", os.path.basename(p)))
-                    except OSError:
-                        pass
+            qs.save_report_zip(
+                path,
+                self.subject_edit.text(),
+                self.desc_edit.toPlainText(),
+                self.contact_edit.text(),
+                self.files,
+                repo=self._report_repo(),
+                edition="Lite",
+            )
         except Exception as exc:
             QMessageBox.critical(self, APP_TITLE, "Could not save the ZIP:\n%s" % exc)
             return
@@ -1686,6 +1708,9 @@ class SettingsTab(QWidget):
         root.addLayout(urow)
 
         root.addWidget(section("Support"))
+        root.addWidget(dim_label("Report repo (owner/name)"))
+        self.report_repo_edit = QLineEdit()
+        root.addWidget(self.report_repo_edit)
         sprow = QHBoxLayout()
         sprow.setSpacing(8)
         sprow.addWidget(make_btn("Report a Problem", slot=lambda: self.win.show_tab("report")))
@@ -1713,6 +1738,7 @@ class SettingsTab(QWidget):
         self.open_after.setChecked(bool(s.get("open_after_save")))
         self.auto_toggle.setChecked(bool(s.get("check_updates_on_start")))
         self.repo_edit.setText(str(s.get("update_repo") or ""))
+        self.report_repo_edit.setText(qs.default_repo(s, "report_repo"))
 
     def _pick_output_dir(self) -> None:
         d = QFileDialog.getExistingDirectory(
@@ -1727,7 +1753,8 @@ class SettingsTab(QWidget):
         s.set("output_dir", self.output_edit.text().strip())
         s.set("open_after_save", bool(self.open_after.isChecked()))
         s.set("check_updates_on_start", bool(self.auto_toggle.isChecked()))
-        s.set("update_repo", self.repo_edit.text().strip() or "homeless-sasquatch69/MTAModelForge")
+        s.set("update_repo", self.repo_edit.text().strip() or qb.DEFAULT_REPO)
+        s.set("report_repo", self.report_repo_edit.text().strip() or qb.DEFAULT_REPO)
         s.save()
         self.status_label.setText("Settings saved.")
         self.status_label.setStyleSheet("color: #35c07a;")
@@ -1740,31 +1767,6 @@ class SettingsTab(QWidget):
 # ---------------------------------------------------------------------------
 # Window
 # ---------------------------------------------------------------------------
-class ReleaseChecker(QObject):
-    finished = Signal(bool, str, str, str)  # ok, tag, url, error
-
-    def check(self, repo: str) -> None:
-        def run() -> None:
-            ok = False
-            tag = ""
-            url = ""
-            err = ""
-            try:
-                req = urllib.request.Request(
-                    "https://api.github.com/repos/%s/releases/latest" % repo,
-                    headers={"User-Agent": "MTAModelForgeLite",
-                             "Accept": "application/vnd.github+json"})
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                tag = str(data.get("tag_name") or "")
-                url = str(data.get("html_url") or "")
-                ok = True
-            except Exception as exc:
-                err = str(exc)
-            self.finished.emit(ok, tag, url, err)
-        threading.Thread(target=run, daemon=True).start()
-
-
 def open_folder(folder: str) -> None:
     if not folder or not os.path.isdir(folder):
         return
@@ -1788,7 +1790,7 @@ class LiteWindow(QMainWindow):
         self.resize(1180, 780)
         self.setMinimumSize(980, 660)
         self._update_silent = True
-        self._checker = ReleaseChecker(self)
+        self._checker = qs.ReleaseChecker(self, "MTAModelForgeLite")
         self._checker.finished.connect(self._on_release_checked)
 
         self._order = ["builder", "pack", "resources", "txd", "handling", "report", "settings"]
@@ -1858,26 +1860,11 @@ class LiteWindow(QMainWindow):
 
     def check_updates(self, silent: bool) -> None:
         self._update_silent = bool(silent)
-        repo = (self.settings.get("update_repo") or "").strip() or \
-            "homeless-sasquatch69/MTAModelForge"
-        self._checker.check(repo)
+        self._checker.check(qs.default_repo(self.settings, "update_repo"))
 
     def _on_release_checked(self, ok: bool, tag: str, url: str, err: str) -> None:
-        if not ok:
-            if not self._update_silent:
-                QMessageBox.warning(self, APP_TITLE,
-                                    "Could not check for updates:\n%s" % err)
-            return
-        if parse_version(tag) > parse_version(APP_VERSION):
-            answer = QMessageBox.question(
-                self, APP_TITLE,
-                "A new version is available: %s\n\nOpen the release page?" % tag,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if answer == QMessageBox.StandardButton.Yes and url:
-                webbrowser.open(url)
-        elif not self._update_silent:
-            QMessageBox.information(
-                self, APP_TITLE, "You have the latest version (v%s)." % APP_VERSION)
+        qs.handle_release_result(self, APP_TITLE, self._update_silent,
+                                 ok, tag, url, err)
 
 
 def main() -> None:

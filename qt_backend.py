@@ -1,8 +1,8 @@
 """Pure backend logic for the PySide6 UI (v2.0.0).
 
-These helpers are copied from the Tkinter app and backend modules, but they
-do not import tkinter. This keeps the PySide6 app light in memory. The
-original Tkinter app and backend modules stay untouched.
+These helpers are shared by the full and Lite apps and do not import Qt or
+tkinter. Output files, parsing, settings and report text stay the same for
+both builds.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import models_data as md
 
 APP_TITLE = "MTA Model Forge"
 APP_VERSION = "2.0.0"
+DEFAULT_REPO = "homeless-sasquatch69/MTAModelForge"
 SETTINGS_FILE = "settings.json"
 SETTINGS_APP_DIR = "MTAModelForge"
 
@@ -203,7 +204,8 @@ class Settings:
         "author": "",
         "output_dir": "",
         "open_after_save": True,
-        "update_repo": "homeless-sasquatch69/MTAModelForge",
+        "update_repo": DEFAULT_REPO,
+        "report_repo": DEFAULT_REPO,
         "check_updates_on_start": False,
         "theme": "Midnight",
         "accent": "#3b82f6",
@@ -226,7 +228,7 @@ class Settings:
                         self.data[key] = saved[key]
                 if str(self.data.get("update_repo", "")).strip().lower() == \
                         "homeless-sasquatch69/vehiclemodbuilder":
-                    self.data["update_repo"] = "homeless-sasquatch69/MTAModelForge"
+                    self.data["update_repo"] = DEFAULT_REPO
                     self.save()
         except Exception:
             pass
@@ -298,23 +300,22 @@ CHANGELOG = [
     ("2.0.0", "Current version",
      "- New wide sidebar with app logo, section labels and icon + text items for Builder, Pack Builder, "
      "Resources, TXD Viewer and Handling, plus Report a Problem and Settings at the bottom.\n"
-     "- Three window themes (Midnight, Slate, Obsidian) with 10 accent color presets.\n"
-     "- Smoother motion: eased page slides, hover fades, animated toggle switches, a layered "
-     "Settings backdrop, fade-in windows and a time-based toast.\n"
-     "- Native Windows drag and drop from File Explorer works without extra packages: drop model "
-     "files on Builder or Pack Builder, and drop any files on the Report window.\n"
-     "- Report a Problem: opens a pre-filled GitHub issue in your browser; drag and drop files to attach them, or save a ZIP.\n"
-     "- Builder is now two columns: drop zone with removable file chips, searchable model picker, "
-     "auto-match from the file name, warnings and an inline 3D preview with a Textures tab.\n"
-     "- Options: Export as .zip, cache=\"false\" (anti-rip), optional .col collision and Newmodels output.\n"
-     "- Post-save toast bar with Open Folder and copy buttons for the server start lines.\n"
-     "- Pack Builder: batch TXD / DFF pairs into one resource with one Lua table loop.\n"
-     "- Resources view: open, edit, swap files and re-save an existing resource folder.\n"
-     "- TXD Viewer: texture list with thumbnails, format, size and large-texture warnings.\n"
-     "- Handling converter: handling.cfg line to stats and handling.lua.\n"
-     "- Generated client.lua checks load results and logs failures to debugscript.\n"
-     "- The GitHub update check option is now visible in Settings.\n"
-     "- Added requirements.txt."),
+     "- Full app rebuilt on PySide6 (Qt) with three window themes, 10 accent colors, smooth motion, "
+     "custom title bar and MTA Wiki model thumbnails. A separate Lite app ships the same tools in a "
+     "plain black window with tabs loaded only when opened.\n"
+     "- Report a Problem: button in Settings, pre-filled GitHub issues, ZIP reports, clipboard copy, "
+     "an Edition line (Full or Lite) in every report, and a configurable report repo.\n"
+     "- Update check works in both builds from the same settings. The Lite Builder shows a TXD "
+     "texture count and size summary.\n"
+     "- Builder is two columns: drop zone, removable file chips, searchable model picker, auto-match, "
+     "warnings and inline 3D preview with a Textures tab. Options: .zip, cache=\"false\", .col "
+     "collision and Newmodels output.\n"
+     "- Pack Builder, Resources editor, TXD Viewer and Handling converter; batch output uses one Lua "
+     "table loop. Post-save toast bar with Open Folder and copy buttons for the server start lines.\n"
+     "- Generated client.lua checks load results and logs failures to debugscript. Native Windows "
+     "drag and drop works without extra packages.\n"
+     "- Full exe is named MTAModelForge.exe; Lite exe is MTAModelForgeLite.exe. Shared UI helpers, "
+     "automated tests, Windows CI and v2.0.0 release notes with SHA256 checksums."),
     ("1.0.3", "Previous update",
      "- Renamed the app to MTA Model Forge.\n"
      "- New dark custom title bar with minimize, maximize and close buttons.\n"
@@ -857,14 +858,22 @@ def decode_texture_rgba(tex):
 # ---------------------------------------------------------------------------
 # GitHub Issues report helper
 # ---------------------------------------------------------------------------
-GITHUB_ISSUES_URL = "https://github.com/homeless-sasquatch69/MTAModelForge/issues/new"
+GITHUB_ISSUES_URL = "https://github.com/%s/issues/new" % DEFAULT_REPO
 REPORT_MAX_BODY_CHARS = 6000
 REPORT_MAX_FILE_BYTES = 25 * 1024 * 1024
 
 
+def issues_url(repo=None):
+    """Return the GitHub new-issue page for repo (owner/name)."""
+    name = (repo or "").strip().strip("/") or DEFAULT_REPO
+    if name.lower() == "homeless-sasquatch69/vehiclemodbuilder":
+        name = DEFAULT_REPO
+    return "https://github.com/%s/issues/new" % name
+
+
 def build_github_issue_url(subject, description="", contact="", files=None,
                            app_version=APP_VERSION, build_mode="", os_version="",
-                           edition="Full"):
+                           edition="Full", repo=None):
     files = list(files or [])
     lines = ["## What happened", description.strip() or "(none)", ""]
     lines += ["## Contact", contact.strip() or "(none)", ""]
@@ -902,5 +911,5 @@ def build_github_issue_url(subject, description="", contact="", files=None,
     query = "title=%s&body=%s" % (
         urllib.parse.quote(title, safe=""),
         urllib.parse.quote(body, safe=""))
-    url = GITHUB_ISSUES_URL + "?" + query
+    url = issues_url(repo) + "?" + query
     return url, full_body, truncated
