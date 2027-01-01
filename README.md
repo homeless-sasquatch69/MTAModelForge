@@ -42,12 +42,14 @@ separate frame, so your window size never jumps between views.
 | History | **Resources** | Open an existing resource folder, swap files, change model IDs, add or remove entries, save |
 | Eye | **TXD Viewer** | Texture list with thumbnails, resolution, format (DXT1 / DXT3 / DXT5 or uncompressed) and size |
 | Refresh | **Handling** | Paste a `handling.cfg` line, read the stats, copy the generated `handling.lua` |
-| Gear (bottom) | **Settings** | Opens the blurred slide-over pop-up: author, output folder, update check, app color, changelog |
+| History (bottom) | **Report a Problem** | Send a report with any files attached (images, video, audio, logs, documents) |
+| Gear (bottom) | **Settings** | Opens the blurred slide-over pop-up: author, output folder, update check, theme, app color, changelog |
 
 ## Features
 
-- **Sidebar views** — slim left rail with Builder, Pack Builder, Resources, TXD Viewer and Handling,
-  plus Settings pinned at the bottom.
+- **Sidebar views** — wide left sidebar with the app logo, section labels, icon + text items for
+  Builder, Pack Builder, Resources, TXD Viewer and Handling, plus Report a Problem and Settings
+  pinned at the bottom. The extra width leaves room for more tools later.
 - **Pack Builder (batch)** — add many TXD / DFF pairs, they group by file name. The queue shows
   model ID, TXD / DFF status, warnings and Remove. Build Pack writes one resource with one
   `meta.xml` and one `client.lua` (Lua table loop).
@@ -57,12 +59,18 @@ separate frame, so your window size never jumps between views.
   (DXT1 / DXT3 / DXT5 or uncompressed) and file size. Textures over 1024 px get a warning badge.
 - **Handling converter** — paste a `handling.cfg` line to see readable stats (mass, drag, max
   speed, drive type, gears, and more) and a live `handling.lua` preview with a Copy button.
+- **Report a Problem** — built-in report window. Add a subject, description, optional contact and
+  any files. Clicking **Open in GitHub Issues** opens a pre-filled GitHub issue in your browser.
+  Drag and drop the selected files into the GitHub issue box to attach them. **Save ZIP** still
+  saves the report as a ZIP so users can send it to the developer. No upload URL, token or server
+  is needed.
 - **TXD + DFF to MTA resource** — writes `meta.xml`, `client.lua`, the `.txd` and the `.dff` into a
   ready resource folder.
 - **2-column Builder** — left: drop zone, file chips, model picker, details and options. Right:
   inline 3D preview with a Textures tab, mesh stats, Save Resource and Open Resources Folder.
-- **Drag and drop** — drop `.txd`, `.dff` and optional `.col` files on the drop zone. Needs the
-  optional `tkinterdnd2` package; without it, the **Browse files** button still works.
+- **Drag and drop** — on Windows, drag files straight from File Explorer with no extra package.
+  Drop `.txd`, `.dff` and optional `.col` files on the Builder or Pack Builder view. Drop any file
+  on the Report a Problem window. On other systems, optional `tkinterdnd2` adds drag and drop.
 - **Auto-match** — a file name like `buffalo.dff` pre-selects the matching model ID and fills in the
   model name. Mismatched TXD/DFF names and TXDs over 10 MB show a warning.
 - **Options** — export as `.zip`, `cache="false"` in `meta.xml`, optional `.col` collision, and
@@ -75,12 +83,17 @@ separate frame, so your window size never jumps between views.
 - **Settings pop-up** — opens inside the app with a smooth slide animation; the main page stays
   visible and blurred behind it. Scroll with the mouse wheel. The "made by an AI" note sits at the
   bottom of the settings content.
+- **Window themes** — pick Midnight, Slate or Obsidian in Settings. The whole window follows the
+  choice, and your accent color is applied on top.
 - **App color presets** — 10 circular accent color swatches; the whole UI follows the choice.
+- **Smooth motion** — eased page transitions, fade-in sidebar and button hover states, animated
+  toggle switches, a blurred Settings backdrop that fades in, fade-in report and preview windows,
+  and a time-based toast slide. Durations follow desktop motion guidance (about 130–300 ms).
 - **Update patches viewer** — read the changelog inside Settings.
 - **Custom title bar** — dark window bar with minimize, maximize and close buttons. Resize from any
   window edge, drag the bar to move, double-click it to maximize.
 - **Real UI icons** — [Tabler Icons](https://tabler.io/icons) (MIT).
-- **Remembers your setup** — author name, output folder and accent color are saved once.
+- **Remembers your setup** — author name, output folder, theme and accent color are saved once.
 
 ## Screenshots
 
@@ -100,7 +113,7 @@ separate frame, so your window size never jumps between views.
 3. Pick the model to replace (or choose **Custom ID** and type an ID). A matching file name
    auto-selects the model. Type the real model name.
 4. Open **Settings** (gear icon at the bottom of the sidebar) once: set your author name, output
-   folder, update check and app color.
+   folder, update check, theme and app color.
 5. Pick options if you need them (`.zip`, `cache="false"`, `.col` collision, Newmodels).
 6. Click **Save Resource**. Type a resource name (letters, numbers, `_`, `-`).
 7. The resource folder is saved in your output folder. Use the toast bar to open the folder or copy
@@ -182,13 +195,26 @@ Settings are stored in `settings.json`:
 | `open_after_save` | `true` | Open the output folder after saving |
 | `update_repo` | `homeless-sasquatch69/MTAModelForge` | `owner/name` for the optional GitHub update check |
 | `check_updates_on_start` | `false` | Check GitHub for a new release on start |
+| `theme` | `Midnight` | Window theme (`Midnight`, `Slate` or `Obsidian`) |
 | `accent` | `#3b82f6` | App accent color (one of the 10 presets) |
+
+## Receiving reports
+
+Reports no longer use an upload URL. Clicking **Open in GitHub Issues** in the Report window opens
+a pre-filled GitHub issue in the browser. The user drags and drops their selected files into the
+GitHub issue box to attach them. The issue body contains the subject, description, contact, app
+version, build mode, OS and the list of attached file names.
+
+1. Open the GitHub issue link created by the report.
+2. Read the issue body and download any attached files.
+3. To ask for a fix, paste the issue text or attach the ZIP from **Save ZIP** in this chat.
+4. If a report is too long for a browser URL, the app copies the full report text to the clipboard.
 
 ## Build from source
 
 Needs Python 3.14 and the packages in `requirements.txt`: `pillow`, `pyinstaller` (and Inno Setup 6 for the installer).
-`requirements.txt` has `tkinterdnd2` commented out; install it (`pip install tkinterdnd2`) if you
-want native drag and drop. Without it the **Browse files** buttons still work.
+Windows has built-in drag and drop with no extra package. On other systems, install `tkinterdnd2`
+(`pip install tkinterdnd2`) for drag and drop. Without it the **Browse files** buttons still work.
 
 ```
 pip install -r requirements.txt
@@ -223,7 +249,7 @@ The installer is `dist/MTAModelForge-Setup-<version>.exe`.
 | `MTAModelForge.spec` | PyInstaller build file (bundles `icons/`, `thumbs/` and `icon.ico`) |
 | `installer.iss` | Inno Setup installer script |
 | `version_info.txt` | Windows `.exe` version info |
-| `requirements.txt` | Python packages needed to run and build (`pillow`, `pyinstaller`; optional `tkinterdnd2`) |
+| `requirements.txt` | Python packages needed to run and build (`pillow`, `pyinstaller`; optional non-Windows `tkinterdnd2`) |
 | `Run MTAModelForge.bat` | Start from source with a console window |
 | `MTA Model Forge.bat` | Start from source without a console window |
 | `screenshots/` | README screenshots (PNG) |
@@ -257,10 +283,19 @@ This section gives the facts you need to change the app without guessing.
 - **Custom title bar:** `_build_title_bar()`, `_build_resize_grips()`, `_toggle_maximize()`,
   `_minimize()`, `_apply_taskbar_style()` (Windows: `overrideredirect` window plus
   `WS_EX_APPWINDOW` so it stays in the taskbar).
+- **Drag and drop:** `_WinFileDrop` in `app.py` uses Windows `WM_DROPFILES` (`DragAcceptFiles`
+  plus a window-proc hook). `BuilderApp._setup_native_drop()` registers the main window and
+  `_on_native_drop()` routes files by view. The report window registers its own handler with
+  `_report_drop()`. `tkinterdnd2` is the fallback on non-Windows systems.
 - **Theme colors:** `BG`, `PANEL`, `FIELD`, `BORDER`, `ACCENT`, `TEXT`, `DIM`, ... at the top of
-  `app.py`. `apply_accent()` sets the global accent from a preset in `ACCENT_PRESETS`. Changing the
-  accent rebuilds the UI with `_rebuild_ui()`, which keeps the form state, window geometry and
-  maximized state.
+  `app.py`. `apply_theme()` sets the window theme from `THEME_PRESETS`; `apply_accent()` sets the
+  global accent from `ACCENT_PRESETS`. Changing either rebuilds the UI with `_rebuild_ui()`, which
+  keeps the form state, window geometry and maximized state.
+- **Animation:** `_animate(key, duration_ms, step, done)` in `app.py` is a time-based 60 fps tween
+  engine with cancellation by key. `_animate_color()` fades colors; easing helpers are
+  `ease_out_cubic`, `ease_out_quint`, `ease_in_cubic` and `ease_in_out_cubic`. `AnimatedSwitch` is
+  the toggle used in Settings, Builder options and Pack Builder rows. View changes slide between
+  frames; the Settings backdrop uses five blur levels in `BACKDROP_LEVELS`.
 - **Changelog:** `CHANGELOG` list in `app.py` (shown in Settings → Update patches). A new version
   entry belongs at the top.
 - **Icons:** `icons/*.png`, white on transparent, loaded with `load_icon(name, size=18)`.

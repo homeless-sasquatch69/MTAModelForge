@@ -195,8 +195,8 @@ class PackBuilderView:
                  bg=c["FIELD"], fg=c["TEXT"], font=(c["FONT_BOLD"], 9)).pack(
             anchor="w", padx=12, pady=(8, 0))
         tk.Label(drop,
-                 text="Pairs with the same file name go into one row." if dnd
-                 else "Drag and drop needs the optional tkinterdnd2 package. Use Add Files.",
+                 text="Drop them from File Explorer. Pairs with the same file name go into one row." if dnd
+                 else "Drag and drop is not available on this system. Use Add Files.",
                  bg=c["FIELD"], fg=c["DIM"], font=(c["FONT"], 8)).pack(
             anchor="w", padx=12, pady=(1, 8))
         if dnd:
@@ -323,9 +323,8 @@ class PackBuilderView:
             frame = tk.Frame(self.rows_frame, bg=c["PANEL"], highlightthickness=1,
                              highlightbackground=c["BORDER"])
             frame.pack(fill="x", pady=3)
-            tk.Checkbutton(frame, variable=row["enabled_var"], bg=c["PANEL"],
-                           activebackground=c["PANEL"], selectcolor=c["FIELD"],
-                           highlightthickness=0, bd=0, cursor="hand2").pack(
+            ui._switch(frame, row["enabled_var"], bg=c["PANEL"],
+                       width=36, height=20).pack(
                 side="left", padx=(8, 2), pady=5)
             id_entry = tk.Entry(frame, textvariable=row["id_var"], width=8,
                                 bg=c["FIELD"], fg=c["TEXT"],

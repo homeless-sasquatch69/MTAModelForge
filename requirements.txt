@@ -2,5 +2,5 @@
 pillow
 pyinstaller
 
-# Optional: native drag-and-drop support (the app falls back to Browse buttons when missing)
+# Optional: drag-and-drop on non-Windows systems. Windows uses the built-in native handler.
 # tkinterdnd2

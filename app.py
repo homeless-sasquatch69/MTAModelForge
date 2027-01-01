@@ -8,16 +8,24 @@ Output folder: meta.xml, client.lua, the .txd file and the .dff file.
 """
 
 import base64
+import http.client
 import json
 import os
+import platform
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import webbrowser
 import threading
 import time
+import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 import tkinter as tk
+from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 import dff_view
@@ -36,7 +44,14 @@ SETTINGS_APP_DIR = "MTAModelForge"
 # Update patches (changelog) shown in Settings -> Update patches
 CHANGELOG = [
     ("2.0.0", "Current version",
-     "- New left sidebar with five views: Builder, Pack Builder, Resources, TXD Viewer and Handling.\n"
+     "- New wide sidebar with app logo, section labels and icon + text items for Builder, Pack Builder, "
+     "Resources, TXD Viewer and Handling, plus Report a Problem and Settings at the bottom.\n"
+     "- Three window themes (Midnight, Slate, Obsidian) with 10 accent color presets.\n"
+     "- Smoother motion: eased page slides, hover fades, animated toggle switches, a layered "
+     "Settings backdrop, fade-in windows and a time-based toast.\n"
+     "- Native Windows drag and drop from File Explorer works without extra packages: drop model "
+     "files on Builder or Pack Builder, and drop any files on the Report window.\n"
+     "- Report a Problem: opens a pre-filled GitHub issue in your browser; drag and drop files to attach them, or save a ZIP.\n"
      "- Builder is now two columns: drop zone with removable file chips, searchable model picker, "
      "auto-match from the file name, warnings and an inline 3D preview with a Textures tab.\n"
      "- Options: Export as .zip, cache=\"false\" (anti-rip), optional .col collision and Newmodels output.\n"
@@ -75,18 +90,30 @@ CHANGELOG = [
      "- GitHub update check with installer download."),
 ]
 
-# Theme
-BG = "#070a10"
-PANEL = "#0f1520"
-FIELD = "#0a0f18"
-BORDER = "#1c2636"
+# Theme (defaults are the Midnight preset)
+BG = "#070b14"
+PANEL = "#0e1624"
+PANEL_ALT = "#111c2d"
+FIELD = "#0a111c"
+BORDER = "#1d2b3f"
 ACCENT = "#3b82f6"
 ACCENT_HOVER = "#60a5fa"
 GREEN = "#10b981"
 GREEN_HOVER = "#34d399"
-TEXT = "#e5e7eb"
-DIM = "#94a3b8"
+TEXT = "#eef4ff"
+DIM = "#8fa3bf"
 RED = "#ef4444"
+SIDEBAR_BG = "#0a1220"
+SIDEBAR_ACTIVE = "#15263b"
+SIDEBAR_HOVER = "#101d2f"
+SIDEBAR_TEXT = "#eef4ff"
+SIDEBAR_DIM = "#7f93ad"
+BUTTON_BG = "#142033"
+BUTTON_HOVER = "#1b2d45"
+OUTLINE_BG = "#102033"
+OUTLINE_HOVER = "#1a304a"
+TOOLTIP_BG = "#1c2a3c"
+SCROLL_BG = "#20324a"
 
 FONT = "Segoe UI"
 FONT_BOLD = "Segoe UI Semibold"
@@ -139,6 +166,127 @@ def xml_escape(text):
 
 def lua_escape(text):
     return str(text).replace("\\", "\\\\").replace("'", "\\'")
+
+
+class _WinFileDrop:
+    """Native Windows file drag-and-drop (WM_DROPFILES). No extra package needed."""
+
+    WM_DROPFILES = 0x0233
+    GWLP_WNDPROC = -4
+
+    def __init__(self, root):
+        self.root = root
+        self._entries = {}
+        self._available = sys.platform.startswith("win")
+
+    def _hwnd_for(self, toplevel):
+        import ctypes
+        user32 = ctypes.windll.user32
+        toplevel.update_idletasks()
+        return user32.GetParent(toplevel.winfo_id()) or toplevel.winfo_id()
+
+    def _read_drop(self, hdrop):
+        import ctypes
+        from ctypes import wintypes
+        shell32 = ctypes.windll.shell32
+        shell32.DragQueryFileW.argtypes = [wintypes.HANDLE, wintypes.UINT,
+                                           wintypes.LPWSTR, wintypes.UINT]
+        shell32.DragQueryFileW.restype = wintypes.UINT
+        shell32.DragFinish.argtypes = [wintypes.HANDLE]
+        count = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
+        paths = []
+        try:
+            for i in range(count):
+                length = shell32.DragQueryFileW(hdrop, i, None, 0)
+                if length <= 0:
+                    continue
+                buf = ctypes.create_unicode_buffer(length + 1)
+                shell32.DragQueryFileW(hdrop, i, buf, length + 1)
+                paths.append(buf.value)
+        finally:
+            shell32.DragFinish(hdrop)
+        return paths
+
+    def register(self, toplevel, callback):
+        if not self._available:
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            shell32 = ctypes.windll.shell32
+            hwnd = self._hwnd_for(toplevel)
+            if hwnd in self._entries:
+                self.unregister(toplevel)
+
+            user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+            user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int,
+                                                 ctypes.c_void_p]
+            user32.CallWindowProcW.restype = ctypes.c_ssize_t
+            user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND,
+                                               wintypes.UINT, wintypes.WPARAM,
+                                               wintypes.LPARAM]
+            user32.DefWindowProcW.restype = ctypes.c_ssize_t
+            user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                              wintypes.WPARAM, wintypes.LPARAM]
+
+            holder = {"old": None}
+
+            def safe_call(paths):
+                try:
+                    callback(paths)
+                except Exception:
+                    pass
+
+            def wndproc(hwnd, msg, wparam, lparam):
+                if msg == self.WM_DROPFILES:
+                    try:
+                        paths = self._read_drop(wparam)
+                        if paths:
+                            self.root.after_idle(lambda p=paths: safe_call(p))
+                    except Exception:
+                        pass
+                    return 0
+                old = holder["old"]
+                if old:
+                    return user32.CallWindowProcW(old, hwnd, msg, wparam, lparam)
+                return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+            wndproc_type = ctypes.WINFUNCTYPE(
+                ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                wintypes.WPARAM, wintypes.LPARAM)
+            proc = wndproc_type(wndproc)
+            old = user32.SetWindowLongPtrW(
+                hwnd, self.GWLP_WNDPROC, ctypes.cast(proc, ctypes.c_void_p))
+            if not old:
+                return False
+            holder["old"] = old
+            shell32.DragAcceptFiles(hwnd, True)
+            self._entries[hwnd] = {"old": old, "proc": proc, "holder": holder}
+            return True
+        except Exception:
+            return False
+
+    def unregister(self, toplevel):
+        if not self._available:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            shell32 = ctypes.windll.shell32
+            hwnd = self._hwnd_for(toplevel)
+            entry = self._entries.pop(hwnd, None)
+            if entry is None:
+                return
+            user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+            user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int,
+                                                 ctypes.c_void_p]
+            user32.SetWindowLongPtrW(hwnd, self.GWLP_WNDPROC,
+                                     ctypes.c_void_p(entry["old"]))
+            shell32.DragAcceptFiles(hwnd, False)
+        except Exception:
+            pass
 
 
 def render_meta_xml(author, mod_name, txd_name, dff_name, col_name=None, cache=True):
@@ -282,6 +430,7 @@ class Settings:
         "open_after_save": True,
         "update_repo": "homeless-sasquatch69/MTAModelForge",
         "check_updates_on_start": False,
+        "theme": "Midnight",
         "accent": "#3b82f6",
     }
 
@@ -347,6 +496,67 @@ def hex_to_rgb(h):
         return (96, 165, 250)
 
 
+# Window theme presets. Accent color is applied on top of the chosen theme.
+THEME_PRESETS = {
+    "Midnight": {
+        "BG": "#070b14", "PANEL": "#0e1624", "PANEL_ALT": "#111c2d",
+        "FIELD": "#0a111c", "BORDER": "#1d2b3f", "TEXT": "#eef4ff",
+        "DIM": "#8fa3bf", "SIDEBAR_BG": "#0a1220",
+        "SIDEBAR_ACTIVE": "#15263b", "SIDEBAR_HOVER": "#101d2f",
+        "SIDEBAR_TEXT": "#eef4ff", "SIDEBAR_DIM": "#7f93ad",
+        "BUTTON_BG": "#142033", "BUTTON_HOVER": "#1b2d45",
+        "OUTLINE_BG": "#102033", "OUTLINE_HOVER": "#1a304a",
+        "TOOLTIP_BG": "#1c2a3c", "SCROLL_BG": "#20324a",
+    },
+    "Slate": {
+        "BG": "#0d1117", "PANEL": "#161b24", "PANEL_ALT": "#1b222d",
+        "FIELD": "#10151d", "BORDER": "#2a3341", "TEXT": "#f0f4f8",
+        "DIM": "#9aa8ba", "SIDEBAR_BG": "#11161e",
+        "SIDEBAR_ACTIVE": "#222d3d", "SIDEBAR_HOVER": "#1a222e",
+        "SIDEBAR_TEXT": "#f0f4f8", "SIDEBAR_DIM": "#8f9eb0",
+        "BUTTON_BG": "#1d2633", "BUTTON_HOVER": "#283445",
+        "OUTLINE_BG": "#182230", "OUTLINE_HOVER": "#263448",
+        "TOOLTIP_BG": "#283445", "SCROLL_BG": "#344154",
+    },
+    "Obsidian": {
+        "BG": "#050608", "PANEL": "#0c0d11", "PANEL_ALT": "#111319",
+        "FIELD": "#08090c", "BORDER": "#22252d", "TEXT": "#f4f5f7",
+        "DIM": "#9a9faa", "SIDEBAR_BG": "#08090c",
+        "SIDEBAR_ACTIVE": "#1c2028", "SIDEBAR_HOVER": "#14171d",
+        "SIDEBAR_TEXT": "#f4f5f7", "SIDEBAR_DIM": "#828793",
+        "BUTTON_BG": "#171a20", "BUTTON_HOVER": "#23272f",
+        "OUTLINE_BG": "#12151a", "OUTLINE_HOVER": "#22262e",
+        "TOOLTIP_BG": "#23272f", "SCROLL_BG": "#2e323b",
+    },
+}
+
+
+def apply_theme(name):
+    """Set the global window colors from a theme preset."""
+    global BG, PANEL, PANEL_ALT, FIELD, BORDER, TEXT, DIM
+    global SIDEBAR_BG, SIDEBAR_ACTIVE, SIDEBAR_HOVER, SIDEBAR_TEXT, SIDEBAR_DIM
+    global BUTTON_BG, BUTTON_HOVER, OUTLINE_BG, OUTLINE_HOVER, TOOLTIP_BG, SCROLL_BG
+    preset = THEME_PRESETS.get(name) or THEME_PRESETS["Midnight"]
+    BG = preset["BG"]
+    PANEL = preset["PANEL"]
+    PANEL_ALT = preset["PANEL_ALT"]
+    FIELD = preset["FIELD"]
+    BORDER = preset["BORDER"]
+    TEXT = preset["TEXT"]
+    DIM = preset["DIM"]
+    SIDEBAR_BG = preset["SIDEBAR_BG"]
+    SIDEBAR_ACTIVE = preset["SIDEBAR_ACTIVE"]
+    SIDEBAR_HOVER = preset["SIDEBAR_HOVER"]
+    SIDEBAR_TEXT = preset["SIDEBAR_TEXT"]
+    SIDEBAR_DIM = preset["SIDEBAR_DIM"]
+    BUTTON_BG = preset["BUTTON_BG"]
+    BUTTON_HOVER = preset["BUTTON_HOVER"]
+    OUTLINE_BG = preset["OUTLINE_BG"]
+    OUTLINE_HOVER = preset["OUTLINE_HOVER"]
+    TOOLTIP_BG = preset["TOOLTIP_BG"]
+    SCROLL_BG = preset["SCROLL_BG"]
+
+
 # App color presets (accent color). The whole UI follows ACCENT.
 ACCENT_PRESETS = [
     ("Blue", "#3b82f6"),
@@ -380,6 +590,41 @@ def apply_accent(color):
     ACCENT_HOVER = _lighten(color, 0.22)
 
 
+def clamp01(t):
+    return 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+
+
+def ease_out_cubic(t):
+    t = clamp01(t)
+    return 1.0 - (1.0 - t) ** 3
+
+
+def ease_out_quint(t):
+    t = clamp01(t)
+    return 1.0 - (1.0 - t) ** 5
+
+
+def ease_in_cubic(t):
+    t = clamp01(t)
+    return t ** 3
+
+
+def ease_in_out_cubic(t):
+    t = clamp01(t)
+    return 4 * t * t * t if t < 0.5 else 1 - ((-2 * t + 2) ** 3) / 2
+
+
+def lerp_color(c1, c2, t):
+    r1, g1, b1 = hex_to_rgb(c1)
+    r2, g2, b2 = hex_to_rgb(c2)
+    t = clamp01(t)
+    return "#%02x%02x%02x" % (
+        int(round(r1 + (r2 - r1) * t)),
+        int(round(g1 + (g2 - g1) * t)),
+        int(round(b1 + (b2 - b1) * t)),
+    )
+
+
 _ICON_CACHE = {}
 
 
@@ -406,6 +651,93 @@ def round_rect(canvas, x1, y1, x2, y2, r, **kw):
            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
     return canvas.create_polygon(pts, smooth=True, **kw)
+
+
+class AnimatedSwitch(tk.Canvas):
+    """Small animated toggle switch that replaces the flat Tk checkbox."""
+
+    def __init__(self, parent, variable, command=None, bg=PANEL,
+                 width=42, height=22):
+        super().__init__(parent, width=width, height=height, bg=bg,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self.var = variable
+        self.command = command
+        self._cw = width
+        self._ch = height
+        self._bg = bg
+        self._pos = 1.0 if bool(variable.get()) else 0.0
+        self._token = 0
+        self._trace = None
+        try:
+            self._trace = variable.trace_add("write", self._on_var)
+        except Exception:
+            pass
+        self.bind("<Button-1>", self._toggle)
+        self.bind("<Destroy>", self._cleanup)
+        self._draw()
+
+    def _cleanup(self, _event=None):
+        if self._trace is not None:
+            try:
+                self.var.trace_remove("write", self._trace)
+            except Exception:
+                pass
+            self._trace = None
+
+    def _on_var(self, *_args):
+        target = 1.0 if bool(self.var.get()) else 0.0
+        if abs(target - self._pos) > 0.001:
+            self._animate_to(target, 160)
+
+    def _toggle(self, _event=None):
+        try:
+            self.var.set(not bool(self.var.get()))
+        except Exception:
+            return
+        if self.command is not None:
+            try:
+                self.command()
+            except Exception:
+                pass
+
+    def _animate_to(self, target, duration_ms=160):
+        self._token += 1
+        token = self._token
+        start_pos = self._pos
+        start = time.perf_counter()
+
+        def tick():
+            if token != self._token:
+                return
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            t = clamp01((time.perf_counter() - start) / (duration_ms / 1000.0))
+            e = ease_out_cubic(t)
+            self._pos = start_pos + (target - start_pos) * e
+            self._draw()
+            if t < 1.0:
+                try:
+                    self.after(16, tick)
+                except tk.TclError:
+                    pass
+
+        tick()
+
+    def _draw(self):
+        self.delete("all")
+        try:
+            track = lerp_color(BORDER, ACCENT, self._pos)
+            r = self._ch / 2.0
+            round_rect(self, 1, 1, self._cw - 1, self._ch - 1, r - 1,
+                       fill=track, outline="")
+            knob_x = r + (self._cw - 2 * r) * self._pos
+            self.create_oval(knob_x - r + 3, 4, knob_x + r - 3, self._ch - 4,
+                             fill="#ffffff", outline="")
+        except tk.TclError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -436,6 +768,10 @@ class PreviewWindow:
 
         win = tk.Toplevel(app.root)
         self.win = win
+        try:
+            win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
         win.title("3D Preview - " + os.path.basename(dff_path))
         win.configure(bg=BG)
         win.geometry("960x780")
@@ -493,7 +829,8 @@ class PreviewWindow:
             win.geometry(f"+{max(0, px)}+{max(0, py)}")
         except tk.TclError:
             pass
-        win.update()
+        win.update_idletasks()
+        self.app._reveal_window(win, ("win", id(win)), rise=10, duration=200)
 
         try:
             self.mesh = dff_view.parse_dff(dff_path)
@@ -948,12 +1285,69 @@ class InlinePreview:
 
 
 # ---------------------------------------------------------------------------
+# GitHub Issues report helper
+# ---------------------------------------------------------------------------
+GITHUB_ISSUES_URL = "https://github.com/homeless-sasquatch69/MTAModelForge/issues/new"
+REPORT_MAX_BODY_CHARS = 6000
+REPORT_MAX_FILE_BYTES = 25 * 1024 * 1024
+
+
+def build_github_issue_url(subject, description="", contact="", files=None,
+                           app_version=APP_VERSION, build_mode="", os_version=""):
+    """Build a pre-filled GitHub Issues URL from a report.
+
+    Returns (url, full_body, truncated). The full body is the complete Markdown
+    report; ``truncated`` is True when the body had to be shortened to fit in a
+    browser URL.
+    """
+    files = list(files or [])
+    lines = ["## What happened", description.strip() or "(none)", ""]
+    lines += ["## Contact", contact.strip() or "(none)", ""]
+    lines.append("_Note: GitHub issues are public. Do not share private info "
+                 "like emails or passwords._")
+    lines.append("")
+    lines += ["## App Info",
+              "- App version: %s" % app_version,
+              "- Build mode: %s" % (build_mode or "unknown"),
+              "- OS: %s" % (os_version or "unknown"),
+              ""]
+    if files:
+        lines.append("## Attached files")
+        for path in files:
+            lines.append("- %s" % os.path.basename(path))
+        lines.append("")
+        lines.append("_Please drag and drop these files into this issue box "
+                     "before submitting._")
+        lines.append("")
+    body = "\n".join(lines).rstrip() + "\n"
+    full_body = body
+    truncated = False
+    if len(body) > REPORT_MAX_BODY_CHARS:
+        truncated = True
+        suffix = ("\n\n_[Report text truncated to fit the browser URL. "
+                  "Full text copied to clipboard.]_\n")
+        limit = REPORT_MAX_BODY_CHARS - len(suffix)
+        cut = body[:limit]
+        idx = cut.rfind("\n")
+        if idx >= limit // 2:
+            cut = cut[:idx]
+        body = cut.rstrip() + suffix
+    title = (subject or "").strip() or "Bug report"
+    query = "title=%s&body=%s" % (
+        urllib.parse.quote(title, safe=""),
+        urllib.parse.quote(body, safe=""))
+    url = GITHUB_ISSUES_URL + "?" + query
+    return url, full_body, truncated
+
+
+# ---------------------------------------------------------------------------
 # Main app
 # ---------------------------------------------------------------------------
 class BuilderApp:
     def __init__(self, root, settings=None):
         self.root = root
         self.settings = settings or Settings()
+        apply_theme(self.settings.get("theme"))
         apply_accent(self.settings.get("accent"))
         self.txd_path = ""
         self.dff_path = ""
@@ -979,8 +1373,15 @@ class BuilderApp:
         self._backdrop_cache = None
         self._backdrop_warm_id = None
         self._settings_done_var = None
+        self._anim_seq = {}
+        self._toast_hide_id = None
+        self._view_anim_ready = False
+        self._report_closing = False
+        self._chips_flash = False
         # Custom window chrome (title bar, resize grips)
         self._custom_chrome = sys.platform.startswith("win")
+        self._native_drop_ok = sys.platform.startswith("win")
+        self._drop = None
         self._maximized = False
         self._restore_geom = None
         self._drag_offset = None
@@ -1001,6 +1402,7 @@ class BuilderApp:
             except tk.TclError:
                 self._custom_chrome = False
         self._center_initial_window()
+        self._setup_native_drop()
 
         self._make_style()
         self._build_ui()
@@ -1083,7 +1485,7 @@ class BuilderApp:
                          highlightthickness=0, bd=0)
         logo.pack(side="left", padx=(12, 8), pady=8)
         round_rect(logo, 1, 1, 21, 21, 5, fill=ACCENT, outline="")
-        logo.create_text(11, 11, text="M", fill="#04121d",
+        logo.create_text(11, 11, text="M", fill="#ffffff",
                          font=(FONT_BOLD, 10))
         title_lbl = tk.Label(inner, text=APP_TITLE, bg=PANEL, fg=TEXT,
                              font=(FONT_BOLD, 9))
@@ -1113,7 +1515,7 @@ class BuilderApp:
                 if kind == "close":
                     bg, col = "#e81123", "#ffffff"
                 else:
-                    bg = "#1b2838"
+                    bg = SIDEBAR_HOVER
             try:
                 cv.configure(bg=bg)
                 cv.delete("all")
@@ -1271,7 +1673,7 @@ class BuilderApp:
             t = tk.Toplevel(widget)
             t.wm_overrideredirect(True)
             t.wm_geometry(f"+{x}+{y}")
-            lbl = tk.Label(t, text=text, bg="#1f2937", fg=TEXT, font=(FONT, 9),
+            lbl = tk.Label(t, text=text, bg=TOOLTIP_BG, fg=TEXT, font=(FONT, 9),
                            padx=6, pady=3, relief="flat", bd=0)
             lbl.pack()
             tip["win"] = t
@@ -1291,6 +1693,101 @@ class BuilderApp:
     def _icon(self, name, size=18):
         return load_icon(name, size)
 
+    # ---------------- animation engine ----------------
+    def _animate(self, key, duration_ms, step, done=None, delay=0):
+        """Run a time-based animation at about 60 fps. A key cancels the old run."""
+        seq = self._anim_seq.get(key, 0) + 1
+        self._anim_seq[key] = seq
+        duration = max(0.001, duration_ms / 1000.0)
+        start = time.perf_counter() + max(0, delay) / 1000.0
+
+        def finish():
+            if done is not None:
+                try:
+                    done()
+                except Exception:
+                    pass
+
+        def tick():
+            if self._anim_seq.get(key) != seq:
+                return
+            now = time.perf_counter()
+            t = clamp01((now - start) / duration)
+            try:
+                step(t)
+            except tk.TclError:
+                return
+            except Exception:
+                return
+            if t < 1.0:
+                elapsed = max(0.0, now - start)
+                next_at = start + (int(elapsed / 0.016) + 1) * 0.016
+                ms = max(1, int(round((next_at - time.perf_counter()) * 1000)))
+                try:
+                    self.root.after(ms, tick)
+                except tk.TclError:
+                    pass
+            else:
+                finish()
+
+        if delay and delay > 0:
+            try:
+                self.root.after(int(delay), tick)
+            except tk.TclError:
+                pass
+        else:
+            tick()
+
+    def _cancel_anim(self, key):
+        self._anim_seq[key] = self._anim_seq.get(key, 0) + 1
+
+    def _animate_color(self, widget, key, target_bg, target_fg=None,
+                       duration=150):
+        try:
+            start_bg = widget.cget("bg")
+            start_fg = widget.cget("fg") if target_fg is not None else None
+        except tk.TclError:
+            return
+        if target_fg is None:
+            target_fg = start_fg
+        if (str(start_bg).lower() == str(target_bg).lower() and
+                str(start_fg).lower() == str(target_fg).lower()):
+            return
+
+        def step(t):
+            e = ease_out_cubic(t)
+            widget.configure(bg=lerp_color(start_bg, target_bg, e))
+            if target_fg is not None:
+                widget.configure(fg=lerp_color(start_fg, target_fg, e))
+
+        self._animate(key, duration, step)
+
+    def _animate_option_color(self, widget, key, option, start, target,
+                              duration=350):
+        def step(t):
+            e = ease_out_cubic(t)
+            widget.configure(**{option: lerp_color(start, target, e)})
+
+        self._animate(key, duration, step)
+
+    def _reveal_window(self, win, key, rise=10, duration=200):
+        try:
+            win.update_idletasks()
+            x, y = win.winfo_x(), win.winfo_y()
+            win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            return
+
+        def step(t):
+            e = ease_out_cubic(t)
+            try:
+                win.attributes("-alpha", e)
+                win.geometry("+%d+%d" % (x, int(round(y + rise * (1.0 - e)))))
+            except tk.TclError:
+                pass
+
+        self._animate(key, duration, step)
+
     # ---------------- style (ttk widgets only) ----------------
     def _make_style(self):
         style = ttk.Style(self.root)
@@ -1308,9 +1805,9 @@ class BuilderApp:
         style.configure("Vertical.TScrollbar", background=BORDER,
                         troughcolor=FIELD, bordercolor=FIELD,
                         arrowcolor=DIM, lightcolor=BORDER, darkcolor=BORDER)
-        style.configure("Settings.Vertical.TScrollbar", background="#2a3a50",
+        style.configure("Settings.Vertical.TScrollbar", background=SCROLL_BG,
                         troughcolor=PANEL, bordercolor=PANEL,
-                        arrowcolor=DIM, lightcolor="#2a3a50", darkcolor="#2a3a50",
+                        arrowcolor=DIM, lightcolor=SCROLL_BG, darkcolor=SCROLL_BG,
                         arrowsize=14, width=14)
         style.map("Settings.Vertical.TScrollbar",
                   background=[("active", ACCENT), ("pressed", ACCENT)],
@@ -1325,13 +1822,13 @@ class BuilderApp:
     # ---------------- buttons ----------------
     def _btn(self, parent, text, command, kind="ghost", **kw):
         if kind == "primary":
-            bg, fg, hover = ACCENT, "#04121d", ACCENT_HOVER
+            bg, fg, hover = ACCENT, "#ffffff", ACCENT_HOVER
         elif kind == "success":
             bg, fg, hover = "#16a34a", "#ffffff", GREEN_HOVER
         elif kind == "outline":
-            bg, fg, hover = "#132030", ACCENT, "#1c3049"
+            bg, fg, hover = OUTLINE_BG, ACCENT, OUTLINE_HOVER
         else:
-            bg, fg, hover = "#182331", TEXT, "#22303f"
+            bg, fg, hover = BUTTON_BG, TEXT, BUTTON_HOVER
         opts = dict(text=text, command=command, bg=bg, fg=fg,
                     activebackground=hover, activeforeground=fg,
                     relief="flat", bd=0, highlightthickness=1,
@@ -1340,13 +1837,15 @@ class BuilderApp:
         opts.update(kw)
         btn = tk.Button(parent, **opts)
 
+        anim_key = ("btn", id(btn))
+
         def enter(_e):
             if str(btn["state"]) != "disabled":
-                btn.configure(bg=hover)
+                self._animate_color(btn, anim_key, hover, duration=140)
 
         def leave(_e):
             if str(btn["state"]) != "disabled":
-                btn.configure(bg=bg)
+                self._animate_color(btn, anim_key, bg, duration=180)
 
         btn.bind("<Enter>", enter)
         btn.bind("<Leave>", leave)
@@ -1356,10 +1855,9 @@ class BuilderApp:
         outer = tk.Frame(parent, bg=BORDER)
         inner = tk.Frame(outer, bg=PANEL)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
-        accent = tk.Frame(inner, bg=ACCENT, height=2)
-        accent.pack(fill="x")
         head = tk.Frame(inner, bg=PANEL)
-        head.pack(fill="x", padx=18, pady=(12, 8))
+        head.pack(fill="x", padx=18, pady=(14, 8))
+        tk.Frame(head, bg=ACCENT, width=3, height=14).pack(side="left", padx=(0, 8))
         tk.Label(head, text=title, bg=PANEL, fg=TEXT,
                  font=(FONT_BOLD, 10)).pack(side="left")
         if hint:
@@ -1370,14 +1868,47 @@ class BuilderApp:
         return outer, body
 
     # ---------------- layout ----------------
+    def _setup_native_drop(self):
+        if not self._native_drop_ok:
+            return
+        try:
+            manager = getattr(self.root, "_mta_drop_manager", None)
+            if manager is None:
+                manager = _WinFileDrop(self.root)
+                self.root._mta_drop_manager = manager
+            self._drop = manager
+            if not manager.register(self.root, self._on_native_drop):
+                self._native_drop_ok = False
+        except Exception:
+            self._native_drop_ok = False
+
+    def _on_native_drop(self, paths):
+        paths = [p for p in paths if os.path.isfile(p)]
+        if not paths:
+            return
+        view = getattr(self, "_view", "builder")
+        if view == "pack" and hasattr(self, "pack_view"):
+            self.pack_view._add_paths(paths)
+            return
+        if view != "builder":
+            # Model files dropped on another view open in Builder.
+            model_files = [p for p in paths if os.path.splitext(p)[1].lower()
+                           in (".txd", ".dff", ".col")]
+            if not model_files:
+                return
+            self._show_view("builder")
+            paths = model_files
+        self._handle_file_paths(paths)
+
     def _dnd_available(self):
-        return hasattr(self.root, "drop_target_register")
+        return bool(getattr(self, "_native_drop_ok", False)) or hasattr(
+            self.root, "drop_target_register")
 
     def _register_drop(self, widget):
         self._register_drop_handler(widget, self._on_drop)
 
     def _register_drop_handler(self, widget, handler):
-        if not self._dnd_available():
+        if getattr(self, "_native_drop_ok", False) or not self._dnd_available():
             return
         try:
             from tkinterdnd2 import DND_FILES
@@ -1402,10 +1933,16 @@ class BuilderApp:
         self.opt_col = tk.BooleanVar(value=False)
         self.opt_mode = tk.StringVar(value="replace")
         self.theme = {
-            "BG": BG, "PANEL": PANEL, "FIELD": FIELD, "BORDER": BORDER,
-            "ACCENT": ACCENT, "ACCENT_HOVER": ACCENT_HOVER, "GREEN": GREEN,
-            "GREEN_HOVER": GREEN_HOVER, "TEXT": TEXT, "DIM": DIM,
-            "FONT": FONT, "FONT_BOLD": FONT_BOLD, "RED": RED,
+            "BG": BG, "PANEL": PANEL, "PANEL_ALT": PANEL_ALT, "FIELD": FIELD,
+            "BORDER": BORDER, "ACCENT": ACCENT, "ACCENT_HOVER": ACCENT_HOVER,
+            "GREEN": GREEN, "GREEN_HOVER": GREEN_HOVER, "TEXT": TEXT,
+            "DIM": DIM, "FONT": FONT, "FONT_BOLD": FONT_BOLD, "RED": RED,
+            "SIDEBAR_BG": SIDEBAR_BG, "SIDEBAR_ACTIVE": SIDEBAR_ACTIVE,
+            "SIDEBAR_HOVER": SIDEBAR_HOVER, "SIDEBAR_TEXT": SIDEBAR_TEXT,
+            "SIDEBAR_DIM": SIDEBAR_DIM, "BUTTON_BG": BUTTON_BG,
+            "BUTTON_HOVER": BUTTON_HOVER, "OUTLINE_BG": OUTLINE_BG,
+            "OUTLINE_HOVER": OUTLINE_HOVER, "TOOLTIP_BG": TOOLTIP_BG,
+            "SCROLL_BG": SCROLL_BG,
         }
         self._view = "builder"
         self._nav_buttons = {}
@@ -1422,17 +1959,17 @@ class BuilderApp:
 
         container = tk.Frame(main, bg=BG)
         container.grid(row=0, column=1, sticky="nsew")
-        container.rowconfigure(0, weight=1)
-        container.columnconfigure(0, weight=1)
+        self._view_container = container
+        self._view_anim_ready = False
 
         builder = tk.Frame(container, bg=BG)
-        builder.grid(row=0, column=0, sticky="nsew")
+        builder.place(x=0, y=0, relwidth=1, relheight=1)
         self._view_frames["builder"] = builder
         self._build_builder_view(builder)
 
         for key in ("pack", "resources", "txd", "handling"):
             frame = tk.Frame(container, bg=BG)
-            frame.grid(row=0, column=0, sticky="nsew")
+            frame.place(x=0, y=0, relwidth=1, relheight=1)
             self._view_frames[key] = frame
         self.pack_view = pack_builder.PackBuilderView(self, self._view_frames["pack"])
         self.resource_view = resource_editor.ResourceEditorView(
@@ -1442,16 +1979,35 @@ class BuilderApp:
             self, self._view_frames["handling"])
 
         self._show_view("builder")
+        self._view_anim_ready = True
         if self._custom_chrome:
             self._build_resize_grips()
 
     def _build_sidebar(self, parent):
-        rail = tk.Frame(parent, bg=PANEL, width=80)
+        rail = tk.Frame(parent, bg=SIDEBAR_BG, width=236)
         rail.grid(row=0, column=0, sticky="ns")
         rail.grid_propagate(False)
         tk.Frame(rail, bg=BORDER, width=1).place(relx=1.0, rely=0.0, relheight=1.0, anchor="ne")
-        top = tk.Frame(rail, bg=PANEL)
-        top.pack(side="top", fill="x", pady=(12, 0))
+
+        brand = tk.Frame(rail, bg=SIDEBAR_BG)
+        brand.pack(side="top", fill="x", padx=16, pady=(18, 24))
+        logo = tk.Canvas(brand, width=38, height=38, bg=SIDEBAR_BG,
+                         highlightthickness=0, bd=0)
+        logo.pack(side="left")
+        round_rect(logo, 1, 1, 37, 37, 8, fill=ACCENT, outline="")
+        logo.create_text(19, 19, text="M", fill="#ffffff",
+                         font=(FONT_BOLD, 15))
+        btxt = tk.Frame(brand, bg=SIDEBAR_BG)
+        btxt.pack(side="left", padx=(10, 0))
+        tk.Label(btxt, text="MTA Model Forge", bg=SIDEBAR_BG, fg=SIDEBAR_TEXT,
+                 font=(FONT_BOLD, 12)).pack(anchor="w")
+        tk.Label(btxt, text="Model Studio", bg=SIDEBAR_BG, fg=SIDEBAR_DIM,
+                 font=(FONT, 8)).pack(anchor="w")
+
+        top = tk.Frame(rail, bg=SIDEBAR_BG)
+        top.pack(side="top", fill="x", padx=14)
+        tk.Label(top, text="WORKSPACE", bg=SIDEBAR_BG, fg=SIDEBAR_DIM,
+                 font=(FONT_BOLD, 8)).pack(anchor="w", padx=8, pady=(0, 4))
         for key, label, icon in (
             ("builder", "Builder", "browse"),
             ("pack", "Pack Builder", "save"),
@@ -1460,43 +2016,109 @@ class BuilderApp:
             ("handling", "Handling", "refresh"),
         ):
             self._nav_button(top, key, label, icon)
-        bottom = tk.Frame(rail, bg=PANEL)
-        bottom.pack(side="bottom", fill="x", pady=(0, 14))
+
+        bottom = tk.Frame(rail, bg=SIDEBAR_BG)
+        bottom.pack(side="bottom", fill="x", padx=14, pady=(0, 14))
+        tk.Label(bottom, text="SUPPORT", bg=SIDEBAR_BG, fg=SIDEBAR_DIM,
+                 font=(FONT_BOLD, 8)).pack(anchor="w", padx=8, pady=(0, 4))
+        self._nav_button(bottom, "report", "Report a Problem", "info",
+                         command=self._open_report)
         self._nav_button(bottom, "settings", "Settings", "settings",
                          command=self._open_settings)
+        tk.Label(bottom, text="v" + APP_VERSION + "  ·  Open source", bg=SIDEBAR_BG,
+                 fg=SIDEBAR_DIM, font=(FONT, 8)).pack(anchor="w", padx=8, pady=(10, 0))
 
     def _nav_button(self, parent, key, label, icon, command=None):
-        wrap = tk.Frame(parent, bg=PANEL)
-        wrap.pack(fill="x", padx=10, pady=9)
-        bar = tk.Frame(wrap, bg=PANEL, width=3)
+        wrap = tk.Frame(parent, bg=SIDEBAR_BG)
+        wrap.pack(fill="x", pady=3)
+        bar = tk.Frame(wrap, bg=SIDEBAR_BG, width=3)
         bar.pack(side="left", fill="y")
-        btn = tk.Button(wrap, image=self._icon(icon, 22), bg=PANEL,
-                        activebackground="#182331", relief="flat", bd=0,
-                        highlightthickness=0, cursor="hand2",
-                        command=command or (lambda k=key: self._show_view(k)),
-                        padx=10, pady=10)
+        btn = tk.Button(wrap, image=self._icon(icon, 18), text="  " + label,
+                        bg=SIDEBAR_BG, fg=SIDEBAR_DIM,
+                        activebackground=SIDEBAR_HOVER, activeforeground=SIDEBAR_TEXT,
+                        relief="flat", bd=0, highlightthickness=0, cursor="hand2",
+                        compound="left", anchor="w", font=(FONT_BOLD, 10),
+                        padx=10, pady=10,
+                        command=command or (lambda k=key: self._show_view(k)))
         btn.pack(side="left", fill="x", expand=True)
-        self._tooltip(btn, label)
+
+        anim_key = ("nav", id(btn))
+
+        def enter(_e):
+            if self._view != key:
+                self._animate_color(btn, anim_key, SIDEBAR_HOVER,
+                                    SIDEBAR_TEXT, 130)
+
+        def leave(_e):
+            if self._view != key:
+                self._animate_color(btn, anim_key, SIDEBAR_BG,
+                                    SIDEBAR_DIM, 180)
+
+        btn.bind("<Enter>", enter)
+        btn.bind("<Leave>", leave)
         self._nav_buttons[key] = (btn, bar)
 
     def _show_view(self, key):
         if key not in self._view_frames:
             return
-        self._view = key
-        try:
-            self._view_frames[key].tkraise()
-        except tk.TclError:
-            pass
-        for k, (btn, bar) in self._nav_buttons.items():
-            if k == "settings":
-                continue
-            active = (k == key)
+        old_key = getattr(self, "_view", None)
+        old = self._view_frames.get(old_key) if old_key else None
+        new = self._view_frames[key]
+        if old_key == key:
             try:
-                btn.configure(bg="#152233" if active else PANEL,
-                              activebackground="#1c3049" if active else "#182331")
-                bar.configure(bg=ACCENT if active else PANEL)
+                new.tkraise()
             except tk.TclError:
                 pass
+        else:
+            self._view = key
+            container = getattr(self, "_view_container", None)
+            width = container.winfo_width() if container is not None else 0
+            animate = (getattr(self, "_view_anim_ready", False) and
+                       old is not None and old is not new and width > 80)
+            if animate:
+                self._cancel_anim("view")
+                slide = max(48, min(120, int(width * 0.10)))
+                try:
+                    old.place(x=0, y=0, relwidth=1, relheight=1)
+                    new.place(x=slide, y=0, relwidth=1, relheight=1)
+                    new.tkraise()
+                except tk.TclError:
+                    animate = False
+            if not animate:
+                try:
+                    new.place(x=0, y=0, relwidth=1, relheight=1)
+                    new.tkraise()
+                except tk.TclError:
+                    pass
+            else:
+                def step(t):
+                    e = ease_out_cubic(t)
+                    try:
+                        new.place_configure(x=int(round(slide * (1.0 - e))))
+                        old.place_configure(x=int(round(-slide * 0.45 * e)))
+                    except tk.TclError:
+                        pass
+
+                def done():
+                    try:
+                        old.place(x=0, y=0, relwidth=1, relheight=1)
+                        new.place(x=0, y=0, relwidth=1, relheight=1)
+                        new.tkraise()
+                    except tk.TclError:
+                        pass
+
+                self._animate("view", 220, step, done)
+
+        for k, (btn, bar) in self._nav_buttons.items():
+            if k in ("settings", "report"):
+                continue
+            active = (k == key)
+            target_bg = SIDEBAR_ACTIVE if active else SIDEBAR_BG
+            target_fg = SIDEBAR_TEXT if active else SIDEBAR_DIM
+            self._animate_color(btn, ("nav", id(btn)), target_bg,
+                                target_fg, 190 if active else 220)
+            self._animate_color(bar, ("navbar", id(bar)),
+                                ACCENT if active else SIDEBAR_BG, duration=190)
 
     def _build_placeholder_view(self, parent, title, text):
         box = tk.Frame(parent, bg=BG)
@@ -1600,8 +2222,8 @@ class BuilderApp:
             anchor="w", padx=12, pady=(10, 0))
         self.drop_hint = tk.Label(
             self.drop_zone,
-            text="Drop them from Explorer." if dnd
-            else "Drag and drop needs the optional tkinterdnd2 package. Use Browse files.",
+            text="Drop them from File Explorer." if dnd
+            else "Drag and drop is not available on this system. Use Browse files.",
             bg=FIELD, fg=DIM, font=(FONT, 9), justify="left", anchor="w")
         self.drop_hint.pack(anchor="w", padx=12, pady=(2, 8))
         file_actions = tk.Frame(self.drop_zone, bg=FIELD)
@@ -1721,12 +2343,30 @@ class BuilderApp:
             anchor="w", pady=(4, 0))
         self._bind_mousewheel_recursive(left)
 
+    def _switch(self, parent, var, command=None, bg=None, width=42, height=22):
+        return AnimatedSwitch(parent, var, command=command, bg=bg or PANEL,
+                              width=width, height=height)
+
     def _check(self, parent, text, var, command=None):
-        return tk.Checkbutton(parent, text=text, variable=var, command=command,
-                              bg=PANEL, fg=TEXT, selectcolor=FIELD,
-                              activebackground=PANEL, activeforeground=TEXT,
-                              highlightthickness=0, bd=0, font=(FONT, 9),
-                              cursor="hand2")
+        cell = tk.Frame(parent, bg=PANEL)
+        sw = self._switch(cell, var, command=command, bg=PANEL,
+                          width=36, height=20)
+        sw.pack(side="left")
+        lbl = tk.Label(cell, text=text, bg=PANEL, fg=TEXT, font=(FONT, 9),
+                       cursor="hand2")
+        lbl.pack(side="left", padx=(7, 0))
+        lbl.bind("<Button-1>", lambda _e: sw._toggle())
+        return cell
+
+    def _switch_option(self, parent, text, var, command=None):
+        row = tk.Frame(parent, bg=PANEL)
+        sw = self._switch(row, var, command=command, bg=PANEL)
+        sw.pack(side="left")
+        lbl = tk.Label(row, text=text, bg=PANEL, fg=TEXT, font=(FONT, 10),
+                       cursor="hand2")
+        lbl.pack(side="left", padx=(9, 0))
+        lbl.bind("<Button-1>", lambda _e: sw._toggle())
+        return row
 
     def _build_builder_right(self, right):
         cP, bP = self._card(right, "PREVIEW", "3D model + textures")
@@ -1797,9 +2437,11 @@ class BuilderApp:
         for k, btn in self._tab_btns.items():
             active = (k == key)
             try:
-                btn.configure(bg="#152233" if active else PANEL,
-                              fg=ACCENT if active else DIM,
-                              activebackground="#1c3049" if active else PANEL)
+                btn.configure(activebackground="#1c3049" if active else PANEL)
+                self._animate_color(
+                    btn, ("tab", id(btn)),
+                    "#152233" if active else PANEL,
+                    ACCENT if active else DIM, 180)
             except tk.TclError:
                 pass
 
@@ -1922,19 +2564,25 @@ class BuilderApp:
 
     def _handle_file_paths(self, paths):
         unknown = []
+        handled = False
         for p in paths or ():
             if not os.path.isfile(p):
                 continue
             ext = os.path.splitext(p)[1].lower()
             if ext == ".txd":
                 self._set_txd(p)
+                handled = True
             elif ext == ".dff":
                 self._set_dff(p)
+                handled = True
             elif ext == ".col":
                 self._set_col(p)
+                handled = True
             else:
                 unknown.append(os.path.basename(p))
+        self._chips_flash = handled
         self._after_files_changed()
+        self._chips_flash = False
         if unknown:
             self._set_status("Unsupported file type: " + ", ".join(unknown) +
                              " (use .txd, .dff or .col)", RED)
@@ -2062,6 +2710,8 @@ class BuilderApp:
                 w.destroy()
         except tk.TclError:
             return
+        flash = bool(getattr(self, "_chips_flash", False))
+        rows = []
         any_chip = False
         for kind, path in (("TXD", self.txd_path), ("DFF", self.dff_path),
                            ("COL", self.col_path)):
@@ -2069,7 +2719,8 @@ class BuilderApp:
                 continue
             any_chip = True
             row = tk.Frame(self.chips_frame, bg=FIELD, highlightthickness=1,
-                           highlightbackground=BORDER)
+                           highlightbackground=ACCENT if flash else BORDER)
+            rows.append(row)
             row.pack(fill="x", pady=3)
             size_mb = os.path.getsize(path) / (1024 * 1024)
             tk.Label(row, text=kind, bg=FIELD, fg=ACCENT, font=(FONT_BOLD, 9),
@@ -2086,6 +2737,11 @@ class BuilderApp:
                       activeforeground=TEXT, relief="flat", bd=0,
                       highlightthickness=0, cursor="hand2", font=(FONT, 9),
                       padx=6).pack(side="right", padx=4)
+        if flash:
+            for row in rows:
+                self._animate_option_color(
+                    row, ("chip", id(row)), "highlightbackground",
+                    ACCENT, BORDER, 420)
         if not any_chip:
             tk.Label(self.chips_frame, text="No files loaded yet.", bg=PANEL,
                      fg="#5f7184", font=(FONT, 9), anchor="w").pack(fill="x")
@@ -2218,6 +2874,14 @@ class BuilderApp:
 
     # ---------------- post-save toast ----------------
     def _show_toast(self, res_name, folder):
+        if self._toast_hide_id is not None:
+            try:
+                self.root.after_cancel(self._toast_hide_id)
+            except tk.TclError:
+                pass
+            self._toast_hide_id = None
+        self._cancel_anim("toast_in")
+        self._cancel_anim("toast_out")
         if self._toast_bar is not None:
             try:
                 self._toast_bar.destroy()
@@ -2256,27 +2920,23 @@ class BuilderApp:
                   kind="outline", padx=10, pady=5, font=(FONT, 9)).pack(
             side="right", padx=(6, 0))
         try:
-            bar.place(relx=0.5, rely=1.0, anchor="s", y=90)
+            bar.place(relx=0.5, rely=1.0, anchor="s", y=96)
             bar.lift()
         except tk.TclError:
             return
 
-        def slide(step=0):
+        def slide_in(t):
+            e = ease_out_cubic(t)
             try:
-                if not bar.winfo_exists():
-                    return
-                t = min(1.0, step / 8.0)
-                e = 1 - (1 - t) ** 3
                 bar.place(relx=0.5, rely=1.0, anchor="s",
-                          y=int(round(90 - (90 + 18) * e)))
-                if step < 8:
-                    self.root.after(16, lambda: slide(step + 1))
+                          y=int(round(96 - 114 * e)))
             except tk.TclError:
                 pass
 
-        slide()
+        self._animate("toast_in", 260, slide_in)
         try:
-            self.root.after(9000, lambda b=bar: self._hide_toast(b))
+            self._toast_hide_id = self.root.after(
+                9000, lambda b=bar: self._hide_toast(b))
         except tk.TclError:
             pass
 
@@ -2284,12 +2944,33 @@ class BuilderApp:
         target = bar if bar is not None else self._toast_bar
         if target is None:
             return
-        try:
-            target.destroy()
-        except tk.TclError:
-            pass
+        if self._toast_hide_id is not None:
+            try:
+                self.root.after_cancel(self._toast_hide_id)
+            except tk.TclError:
+                pass
+            self._toast_hide_id = None
+        self._cancel_anim("toast_in")
+        self._cancel_anim("toast_out")
         if target is self._toast_bar:
             self._toast_bar = None
+
+        def slide_out(t):
+            e = ease_in_cubic(t)
+            try:
+                if target.winfo_exists():
+                    target.place(relx=0.5, rely=1.0, anchor="s",
+                                 y=int(round(-18 + 114 * e)))
+            except tk.TclError:
+                pass
+
+        def done():
+            try:
+                target.destroy()
+            except tk.TclError:
+                pass
+
+        self._animate("toast_out", 180, slide_out, done)
 
     # ---------------- settings (in-app pop-up) ----------------
     def _build_settings_view(self):
@@ -2374,20 +3055,14 @@ class BuilderApp:
                   image=self._icon("browse"), compound="left").pack(
             side="right", padx=(8, 0))
 
-        tk.Checkbutton(b, text="Open the folder after save",
-                       variable=self.s_open, bg=PANEL, fg=TEXT,
-                       selectcolor=FIELD, activebackground=PANEL,
-                       activeforeground=TEXT, highlightthickness=0, bd=0,
-                       font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(4, 0))
+        self._switch_option(b, "Open the folder after save",
+                            self.s_open).pack(anchor="w", pady=(6, 0))
 
         # ---- Update check card ----
         card2, b2 = self._card(body, "UPDATE CHECK", "optional")
         card2.pack(fill="x", pady=(0, 14))
-        tk.Checkbutton(b2, text="Check GitHub for a new release on start",
-                       variable=self.s_auto, bg=PANEL, fg=TEXT,
-                       selectcolor=FIELD, activebackground=PANEL,
-                       activeforeground=TEXT, highlightthickness=0, bd=0,
-                       font=(FONT, 10), cursor="hand2").pack(anchor="w", pady=(4, 8))
+        self._switch_option(b2, "Check GitHub for a new release on start",
+                            self.s_auto).pack(anchor="w", pady=(4, 8))
         tk.Label(b2, text="Update repo (owner/name)", bg=PANEL, fg=TEXT,
                  font=(FONT, 10)).pack(anchor="w")
         e3 = flat_entry(b2, self.s_repo, width=40)
@@ -2395,9 +3070,31 @@ class BuilderApp:
         tk.Label(b2, text="Reads GitHub Releases (latest release). Keep the default unless you fork the app.",
                  bg=PANEL, fg=DIM, font=(FONT, 9), justify="left", anchor="w",
                  wraplength=430).pack(fill="x")
+        tk.Label(b2, text="Report a Problem opens a pre-filled GitHub issue in your browser. No upload URL or account is needed.",
+                 bg=PANEL, fg=DIM, font=(FONT, 9), justify="left", anchor="w",
+                 wraplength=430).pack(fill="x", pady=(8, 0))
 
         # ---- Appearance section ----
         self._settings_section(body, "APPEARANCE")
+        card_theme, bt = self._card(body, "THEME", "window colors")
+        card_theme.pack(fill="x", pady=(0, 14))
+        tk.Label(bt, text="Pick the window theme. Your accent color is applied on top.",
+                 bg=PANEL, fg=DIM, font=(FONT, 9)).pack(anchor="w", pady=(0, 8))
+        trow = tk.Frame(bt, bg=PANEL)
+        trow.pack(fill="x")
+        current_theme = self.settings.get("theme") or "Midnight"
+        for tname, preset in THEME_PRESETS.items():
+            selected = tname.lower() == str(current_theme).lower()
+            cell = tk.Frame(trow, bg=ACCENT if selected else BORDER, padx=2, pady=2)
+            cell.pack(side="left", padx=(0, 10))
+            tk.Button(cell, text=tname + ("  ✓" if selected else ""),
+                      command=lambda n=tname: self._apply_theme_preset(n),
+                      bg=preset["PANEL"], fg=preset["TEXT"],
+                      activebackground=preset["PANEL_ALT"],
+                      activeforeground=preset["TEXT"], relief="flat", bd=0,
+                      highlightthickness=0, cursor="hand2",
+                      font=(FONT_BOLD, 9), padx=16, pady=11).pack()
+
         card3, b3 = self._card(body, "APP COLOR", "choose a preset")
         card3.pack(fill="x", pady=(0, 14))
         tk.Label(b3, text="Pick the accent color for the whole UI.",
@@ -2502,14 +3199,427 @@ class BuilderApp:
         if d:
             var.set(d)
 
-    def _apply_accent_preset(self, color):
-        if str(color).lower() == str(self.settings.get("accent") or "").lower():
+    # ---------------- report a problem ----------------
+    def _fmt_size(self, size):
+        if size >= 1024 * 1024 * 1024:
+            return "%.2f GB" % (size / (1024.0 * 1024.0 * 1024.0))
+        if size >= 1024 * 1024:
+            return "%.2f MB" % (size / (1024.0 * 1024.0))
+        if size >= 1024:
+            return "%.1f KB" % (size / 1024.0)
+        return "%d B" % size
+
+    def _open_report(self):
+        win = getattr(self, "_report_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.lift()
+                    win.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        self._report_files = []
+        self._report_closing = False
+        win = tk.Toplevel(self.root)
+        self._report_win = win
+        try:
+            win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+        win.title("Report a Problem")
+        win.configure(bg=BG)
+        win.geometry("660x720")
+        win.minsize(560, 640)
+        win.transient(self.root)
+        win.grab_set()
+        win.protocol("WM_DELETE_WINDOW", self._close_report)
+        win.bind("<Escape>", lambda _e: self._close_report())
+
+        outer = tk.Frame(win, bg=BORDER)
+        outer.pack(padx=14, pady=14, fill="both", expand=True)
+        panel = tk.Frame(outer, bg=PANEL)
+        panel.pack(fill="both", expand=True, padx=1, pady=1)
+        tk.Frame(panel, bg=ACCENT, height=2).pack(fill="x")
+        head = tk.Frame(panel, bg=PANEL)
+        head.pack(fill="x", padx=18, pady=(14, 6))
+        tk.Label(head, text="Report a Problem", bg=PANEL, fg=TEXT,
+                 font=(FONT_BOLD, 15)).pack(anchor="w")
+        tk.Label(head, text="Send a message to the developer. Add any files that help: images, video, audio, logs or documents.",
+                 bg=PANEL, fg=DIM, font=(FONT, 9), justify="left",
+                 wraplength=560).pack(anchor="w", pady=(3, 0))
+
+        tk.Label(panel, text="Subject", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w", padx=18)
+        self._report_subject = tk.StringVar()
+        flat_entry(panel, self._report_subject, width=50).pack(
+            fill="x", padx=18, pady=(3, 8))
+
+        tk.Label(panel, text="What happened?", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w", padx=18)
+        self._report_desc = tk.Text(panel, bg=FIELD, fg=TEXT,
+                                    insertbackground=ACCENT, relief="flat",
+                                    highlightthickness=1, highlightbackground=BORDER,
+                                    font=(FONT, 9), height=6, wrap="word", undo=True)
+        self._report_desc.pack(fill="x", padx=18, pady=(3, 8))
+
+        tk.Label(panel, text="Your name or contact (optional)", bg=PANEL, fg=TEXT,
+                 font=(FONT, 10)).pack(anchor="w", padx=18)
+        self._report_contact = tk.StringVar()
+        flat_entry(panel, self._report_contact, width=50).pack(
+            fill="x", padx=18, pady=(3, 8))
+
+        row = tk.Frame(panel, bg=PANEL)
+        row.pack(fill="x", padx=18, pady=(2, 0))
+        tk.Label(row, text="Attachments", bg=PANEL, fg=TEXT,
+                 font=(FONT_BOLD, 10)).pack(side="left")
+        self._report_total = tk.Label(row, text="0 files", bg=PANEL, fg=DIM,
+                                      font=(FONT, 9))
+        self._report_total.pack(side="right")
+        drop = tk.Frame(panel, bg=FIELD, highlightthickness=1,
+                        highlightbackground=ACCENT)
+        drop.pack(fill="x", padx=18, pady=(4, 6))
+        tk.Label(drop, text="Drag files here from File Explorer", bg=FIELD, fg=TEXT,
+                 font=(FONT_BOLD, 9)).pack(anchor="w", padx=12, pady=(8, 0))
+        tk.Label(drop, text="Any file type: video, audio, images, logs or documents.",
+                 bg=FIELD, fg=DIM, font=(FONT, 8)).pack(anchor="w", padx=12, pady=(1, 8))
+        list_wrap = tk.Frame(panel, bg=BORDER)
+        list_wrap.pack(fill="both", expand=True, padx=18, pady=(4, 6))
+        self._report_listbox = tk.Listbox(list_wrap, bg=FIELD, fg=TEXT,
+                                          selectbackground=ACCENT, selectforeground="#ffffff",
+                                          activestyle="none", highlightthickness=0, bd=0,
+                                          font=(FONT, 9), height=5, exportselection=False)
+        self._report_listbox.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        sb = ttk.Scrollbar(list_wrap, orient="vertical", command=self._report_listbox.yview)
+        sb.pack(side="right", fill="y")
+        self._report_listbox.configure(yscrollcommand=sb.set)
+
+        file_btns = tk.Frame(panel, bg=PANEL)
+        file_btns.pack(fill="x", padx=18, pady=(0, 8))
+        self._btn(file_btns, "Add Files", self._report_add_files, kind="outline",
+                  padx=10, pady=5, font=(FONT, 9)).pack(side="left")
+        self._btn(file_btns, "Remove Selected", self._report_remove_selected, kind="ghost",
+                  padx=10, pady=5, font=(FONT, 9)).pack(side="left", padx=(6, 0))
+        self._btn(file_btns, "Clear Files", self._report_clear_files, kind="ghost",
+                  padx=10, pady=5, font=(FONT, 9)).pack(side="left", padx=(6, 0))
+
+        tk.Label(panel, text="Submitting opens a pre-filled GitHub issue in your browser. "
+                             "Drag and drop your selected files into the GitHub issue box to attach them.",
+                 bg=PANEL, fg=DIM, font=(FONT, 8),
+                 justify="left", anchor="w", wraplength=560).pack(fill="x", padx=18)
+        self._report_status_label = tk.Label(panel, text="", bg=PANEL, fg=GREEN,
+                                             font=(FONT_BOLD, 9), justify="left",
+                                             anchor="w", wraplength=560)
+        self._report_status_label.pack(fill="x", padx=18, pady=(4, 0))
+
+        foot = tk.Frame(panel, bg=PANEL)
+        foot.pack(fill="x", padx=18, pady=(10, 14))
+        self._btn(foot, "Close", self._close_report, kind="ghost",
+                  padx=14, pady=7, font=(FONT, 9)).pack(side="right")
+        self._report_send_btn = self._btn(foot, "Open in GitHub Issues",
+                                          self._report_open_github,
+                                          kind="success", padx=16, pady=7,
+                                          font=(FONT_BOLD, 9),
+                                          image=self._icon("browse"), compound="left")
+        self._report_send_btn.pack(side="right", padx=(0, 8))
+        self._report_open_folder_btn = self._btn(foot, "Open File Folder",
+                                                 self._report_open_file_folder,
+                                                 kind="outline", padx=12, pady=7,
+                                                 font=(FONT, 9))
+        self._report_open_folder_btn.pack(side="right", padx=(0, 8))
+        self._report_save_btn = self._btn(foot, "Save ZIP", self._report_save_zip,
+                                          kind="outline", padx=14, pady=7,
+                                          font=(FONT, 9))
+        self._report_save_btn.pack(side="right", padx=(0, 8))
+
+        if self._drop is not None:
+            try:
+                self._drop.register(win, self._report_drop)
+            except Exception:
+                pass
+
+        self._report_refresh_list()
+
+        win.update_idletasks()
+        px = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
+        py = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
+        win.geometry("+%d+%d" % (max(0, px), max(0, py)))
+        self._reveal_window(win, "report_open", rise=12, duration=220)
+
+    def _close_report(self):
+        win = getattr(self, "_report_win", None)
+        if win is None or getattr(self, "_report_closing", False):
             return
-        # Keep unsaved edits in the open Settings form across the UI rebuild.
-        pending = None
+        self._report_closing = True
+        self._report_win = None
+        self._cancel_anim("report_open")
+        try:
+            exists = bool(win.winfo_exists())
+        except tk.TclError:
+            exists = False
+        if not exists:
+            self._report_closing = False
+            return
+        try:
+            x, y = win.winfo_x(), win.winfo_y()
+        except tk.TclError:
+            x, y = 0, 0
+
+        def step(t):
+            e = ease_in_cubic(t)
+            try:
+                win.attributes("-alpha", 1.0 - e)
+                win.geometry("+%d+%d" % (x, y + int(round(12 * e))))
+            except tk.TclError:
+                pass
+
+        def done():
+            self._report_closing = False
+            if self._drop is not None:
+                try:
+                    self._drop.unregister(win)
+                except Exception:
+                    pass
+            try:
+                win.grab_release()
+                win.destroy()
+            except tk.TclError:
+                pass
+
+        self._animate("report_close", 160, step, done)
+
+    def _report_status(self, text, color=None):
+        try:
+            self._report_status_label.configure(text=text, fg=color or GREEN)
+        except Exception:
+            pass
+
+    def _report_refresh_list(self):
+        try:
+            self._report_listbox.delete(0, "end")
+        except Exception:
+            return
+        total = 0
+        for path in self._report_files:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            total += size
+            self._report_listbox.insert("end", "%s   (%s)" % (
+                os.path.basename(path), self._fmt_size(size)))
+        try:
+            self._report_total.configure(
+                text="%d file%s · %s" % (len(self._report_files),
+                                          "" if len(self._report_files) == 1 else "s",
+                                          self._fmt_size(total)))
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_report_open_folder_btn", None) is not None:
+                state = "normal" if self._report_files else "disabled"
+                self._report_open_folder_btn.configure(state=state)
+        except Exception:
+            pass
+
+    def _report_add_paths(self, paths):
+        existing = {os.path.abspath(p) for p in self._report_files}
+        added = 0
+        too_large = []
+        for path in paths:
+            if not os.path.isfile(path):
+                continue
+            ap = os.path.abspath(path)
+            if ap in existing:
+                continue
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            if size > REPORT_MAX_FILE_BYTES:
+                too_large.append(os.path.basename(path))
+                continue
+            self._report_files.append(path)
+            existing.add(ap)
+            added += 1
+        self._report_refresh_list()
+        if too_large:
+            names = ", ".join(too_large[:3])
+            if len(too_large) > 3:
+                names += " and %d more" % (len(too_large) - 3)
+            self._report_status(
+                "File too large (max 25 MB): %s" % names, RED)
+        elif added:
+            self._report_status("Added %d file%s." % (
+                added, "" if added == 1 else "s"), GREEN)
+        return added
+
+    def _report_add_files(self):
+        paths = filedialog.askopenfilenames(
+            parent=self._report_win, title="Choose files to attach",
+            filetypes=[
+                ("Model files", "*.txd *.dff *.col"),
+                ("Text and scripts", "*.xml *.lua *.txt *.log"),
+                ("Archives", "*.zip"),
+                ("Images", "*.png"),
+                ("All supported", "*.txd *.dff *.col *.xml *.lua *.txt *.log *.zip *.png"),
+            ])
+        self._report_add_paths(paths)
+
+    def _report_drop(self, paths):
+        added = self._report_add_paths(paths)
+        if added:
+            self._report_status("Added %d file%s." % (
+                added, "" if added == 1 else "s"), GREEN)
+
+    def _report_remove_selected(self):
+        try:
+            selected = list(self._report_listbox.curselection())
+        except Exception:
+            return
+        for index in reversed(selected):
+            if 0 <= index < len(self._report_files):
+                del self._report_files[index]
+        self._report_refresh_list()
+
+    def _report_clear_files(self):
+        self._report_files = []
+        self._report_refresh_list()
+
+    def _report_collect(self):
+        subject = self._report_subject.get().strip()
+        description = self._report_desc.get("1.0", "end").strip()
+        contact = self._report_contact.get().strip()
+        if not subject and not description:
+            self._report_status("Add a subject or description.", RED)
+            return None
+        if not subject:
+            subject = "Bug report"
+        return subject, description, contact
+
+    def _report_build_zip(self, zip_path, subject, description, contact):
+        lines = [
+            "MTA Model Forge report",
+            "App version: " + APP_VERSION,
+            "Date: " + datetime.now().isoformat(timespec="seconds"),
+            "System: " + platform.platform(),
+            "Subject: " + subject,
+            "Contact: " + (contact or "(none)"),
+            "",
+            "Description:",
+            description or "(none)",
+            "",
+            "Attachments:",
+        ]
+        if not self._report_files:
+            lines.append("(none)")
+        for path in self._report_files:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            lines.append("- %s (%s)" % (os.path.basename(path), self._fmt_size(size)))
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("report.txt", "\n".join(lines) + "\n")
+            used = set()
+            for path in self._report_files:
+                if not os.path.isfile(path):
+                    continue
+                name = os.path.basename(path)
+                root, ext = os.path.splitext(name)
+                counter = 1
+                while name.lower() in used:
+                    name = "%s_%d%s" % (root, counter, ext)
+                    counter += 1
+                used.add(name.lower())
+                zf.write(path, "attachments/" + name)
+
+    def _report_save_zip(self):
+        data = self._report_collect()
+        if data is None:
+            return
+        base = (self.settings.get("output_dir") or "").strip()
+        if not base or not os.path.isdir(base):
+            base = os.path.expanduser("~/Desktop")
+        if not os.path.isdir(base):
+            base = os.path.expanduser("~")
+        default = os.path.join(
+            base, "MTAModelForge_Report_%s.zip" % datetime.now().strftime("%Y%m%d_%H%M%S"))
+        path = filedialog.asksaveasfilename(
+            parent=self._report_win, title="Save report ZIP",
+            defaultextension=".zip", initialfile=os.path.basename(default),
+            initialdir=base, filetypes=[("ZIP archive", "*.zip"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            self._report_build_zip(path, *data)
+        except Exception as exc:
+            self._report_status("Could not save report: %s" % exc, RED)
+            return
+        self._report_status("Saved report ZIP: %s" % path, GREEN)
+
+    def _report_open_github(self):
+        data = self._report_collect()
+        if data is None:
+            return
+        subject, description, contact = data
+        build_mode = ("executable (.exe)" if getattr(sys, "frozen", False)
+                      else "source (Python %s)" % sys.version.split()[0])
+        url, full_body, truncated = build_github_issue_url(
+            subject, description, contact, self._report_files,
+            APP_VERSION, build_mode, platform.platform())
+        if truncated:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(full_body)
+                self.root.update_idletasks()
+            except Exception:
+                pass
+            self._report_status(
+                "Report text is too long for a browser URL. The full report "
+                "was copied to your clipboard; paste it into GitHub. "
+                "Browser opened with a shortened version.", DIM)
+        else:
+            self._report_status(
+                "Browser opened with your report pre-filled. Drag and drop "
+                "your selected files into the GitHub issue box to attach them.",
+                GREEN)
+        try:
+            webbrowser.open(url)
+        except Exception as exc:
+            self._report_status("Could not open browser: %s" % exc, RED)
+
+    def _report_open_file_folder(self):
+        if not self._report_files:
+            self._report_status("No files selected.", RED)
+            return
+        selected = None
+        try:
+            sel = self._report_listbox.curselection()
+            if sel:
+                idx = int(sel[0])
+                if 0 <= idx < len(self._report_files):
+                    selected = self._report_files[idx]
+        except Exception:
+            selected = None
+        if selected is None:
+            selected = self._report_files[0]
+        folder = os.path.dirname(os.path.abspath(selected))
+        try:
+            if sys.platform == "win32":
+                os.startfile(folder)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", folder])
+            else:
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as exc:
+            self._report_status("Could not open folder: %s" % exc, RED)
+
+    def _capture_settings_form(self):
+        """Keep unsaved edits in the open Settings form across a UI rebuild."""
         try:
             if self._settings_open:
-                pending = {
+                return {
                     "author": self.s_author.get(),
                     "output": self.s_output.get(),
                     "open": bool(self.s_open.get()),
@@ -2517,22 +3627,43 @@ class BuilderApp:
                     "auto": bool(self.s_auto.get()),
                 }
         except Exception:
-            pending = None
+            pass
+        return None
+
+    def _restore_settings_form(self, pending):
+        if pending is None:
+            return
+        try:
+            self.s_author.set(pending["author"])
+            self.s_output.set(pending["output"])
+            self.s_open.set(pending["open"])
+            self.s_repo.set(pending["repo"])
+            self.s_auto.set(pending["auto"])
+        except Exception:
+            pass
+
+    def _apply_theme_preset(self, name):
+        if str(name).lower() == str(self.settings.get("theme") or "").lower():
+            return
+        pending = self._capture_settings_form()
+        self.settings.set("theme", name)
+        self.settings.save()
+        apply_theme(name)
+        self._rebuild_ui()
+        self._open_settings()
+        self._restore_settings_form(pending)
+
+    def _apply_accent_preset(self, color):
+        if str(color).lower() == str(self.settings.get("accent") or "").lower():
+            return
+        pending = self._capture_settings_form()
         self.settings.set("accent", color)
         self.settings.save()
         apply_accent(color)
         # rebuild UI to apply new accent everywhere, then open Settings again
         self._rebuild_ui()
         self._open_settings()
-        if pending is not None:
-            try:
-                self.s_author.set(pending["author"])
-                self.s_output.set(pending["output"])
-                self.s_open.set(pending["open"])
-                self.s_repo.set(pending["repo"])
-                self.s_auto.set(pending["auto"])
-            except Exception:
-                pass
+        self._restore_settings_form(pending)
 
     def _save_settings(self):
         self.settings.set("author", self.s_author.get().strip())
@@ -2562,8 +3693,8 @@ class BuilderApp:
         except tk.TclError:
             pass
 
-    # (blur radius in full pixels, brightness) for the backdrop
-    BACKDROP_LEVELS = [(11.5, 0.50)]
+    # (blur radius in full pixels, brightness) for the backdrop fade
+    BACKDROP_LEVELS = [(0.0, 0.96), (2.5, 0.84), (5.5, 0.70), (8.5, 0.59), (11.5, 0.50)]
 
     def _on_root_configure(self, event):
         if event.widget is not self.root:
@@ -2788,9 +3919,9 @@ class BuilderApp:
         if required:
             self.root.wait_variable(self._settings_done_var)
 
-    OPEN_MS = 340
-    CLOSE_MS = 250
-    SLIDE_PX = 34
+    OPEN_MS = 300
+    CLOSE_MS = 200
+    SLIDE_PX = 42
     FRAME_MS = 16
 
     def _animate_settings(self, opening, done=None, start=None):
@@ -2819,12 +3950,12 @@ class BuilderApp:
         elapsed = time.perf_counter() - start
         t = max(0.0, min(1.0, elapsed / duration))
         if opening:
-            e = 1 - (1 - t) ** 3           # ease-out cubic
+            e = ease_out_quint(t)          # fast start, soft landing
             self._place_settings_card(int(round(self.SLIDE_PX * (1 - e))))
             self._set_backdrop_frame(e)
         else:
-            e = t * t * (3 - 2 * t)        # ease-in-out smoothstep
-            self._place_settings_card(int(round(self.SLIDE_PX * 0.6 * e)))
+            e = ease_in_cubic(t)           # quick, clean exit
+            self._place_settings_card(int(round(self.SLIDE_PX * 0.7 * e)))
             self._set_backdrop_frame(1.0 - e)
         if t < 1.0:
             # aim at the next 16 ms slot so frames stay even
