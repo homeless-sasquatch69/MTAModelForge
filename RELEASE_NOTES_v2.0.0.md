@@ -111,8 +111,7 @@ If you find a bug or have a new idea, you can report it in two ways:
   line so I can tell which build sent it.
 - **On Discord:** contact me there if you want a faster or more casual message.
 
-When a report comes in, I — the developer — will read it and type out the fix or the reply. If a
-report is clear and there is a real bug to fix, a small patch release may follow.
+When a report comes in, I will read it and fix it if needed, or reply. If a report is clear and there is a real bug to fix, a small patch release may follow.
 
 Thank you for using MTA Model Forge.
 

@@ -1,5 +1,7 @@
 # MTA Model Forge
 
+> **A note from the developer** — v2.0.0 is the last planned major release of MTA Model Forge. The app jumped from 1.3 to 2.0 with a completely new GUI built from the ground up, so this version is enough for now. I will not add any major updates from here on. Small patch updates will happen only if something needs to be fixed. If you find a bug or have a new idea, you can report it two ways: open **Settings → Report a Problem** in the app (both builds; every report has an `Edition: Full` or `Edition: Lite` line so I can tell which build sent it), or contact me on Discord. When a report comes in, I will read it and fix it if needed, or reply. A clear bug report may lead to a small patch release. Thank you for using MTA Model Forge.
+
 **Turn a TXD texture and a DFF model into a ready-to-run MTA:SA resource in a few clicks.**
 MTA Model Forge (Multi Theft Auto Model Forge) is a free, open desktop app for Windows. It takes a
 GTA:San Andreas texture file (`.txd`) and a model file (`.dff`) and writes an MTA:SA resource
@@ -449,23 +451,6 @@ and the unsigned-exe warning, tag the commit (`vX.Y.Z`), push to `main`, and cre
 Release with the tag, notes and both exes attached. v2.0.0 is the current release; future releases
 are small bug-fix patches.
 
-## A note from the developer
-
-v2.0.0 is the last planned major release of MTA Model Forge. The app jumped from 1.3 to 2.0 with a
-completely new GUI built from the ground up, so this version is enough for now. It will not get any
-major updates from here on. Small patch updates will happen only if something needs to be fixed.
-
-If you find a bug or have a new idea, you can report it in two ways:
-
-- **In the app:** open **Settings** → **Report a Problem** (both builds). It opens a pre-filled
-  GitHub issue in your browser, or saves a ZIP. Every report has an `Edition: Full` or `Edition: Lite`
-  line so I can tell which build sent it.
-- **On Discord:** contact me there if you want a faster or more casual message.
-
-When a report comes in, I — the developer — will read it and type out the fix or the reply. If a
-report is clear and there is a real bug to fix, a small patch release may follow.
-
-Thank you for using MTA Model Forge.
 
 ## FAQ and troubleshooting
 
