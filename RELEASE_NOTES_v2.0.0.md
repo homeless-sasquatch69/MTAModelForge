@@ -98,6 +98,24 @@ SHA256 checksums for v2.0.0:
 Reports from this build carry `- App version: 2.0.0` and `- Edition: Full` or `- Edition: Lite` in
 the `App Info` block.
 
+## A note from the developer
+
+v2.0.0 is the last planned major release of MTA Model Forge. The app jumped from 1.3 to 2.0 with a
+completely new GUI built from the ground up, so this version is enough for now. It will not get any
+major updates from here on. Small patch updates will happen only if something needs to be fixed.
+
+If you find a bug or have a new idea, you can report it in two ways:
+
+- **In the app:** open **Settings** → **Report a Problem** (both builds). It opens a pre-filled
+  GitHub issue in your browser, or saves a ZIP. Every report has an `Edition: Full` or `Edition: Lite`
+  line so I can tell which build sent it.
+- **On Discord:** contact me there if you want a faster or more casual message.
+
+When a report comes in, I — the developer — will read it and type out the fix or the reply. If a
+report is clear and there is a real bug to fix, a small patch release may follow.
+
+Thank you for using MTA Model Forge.
+
 ## Credits
 
 - **Tabler Icons** — MIT License. Thanks to the Tabler project. https://tabler.io/icons
