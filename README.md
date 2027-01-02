@@ -8,6 +8,9 @@ It also shows a fast 3D preview of the `.dff`, lists the textures in a `.txd`, e
 resources, batches many models into one pack, converts `handling.cfg` lines and lets users report
 bugs from inside the app.
 
+**v2.0.0 release notes:** [RELEASE_NOTES_v2.0.0.md](RELEASE_NOTES_v2.0.0.md) — what changed, the two
+downloads, the Windows SmartScreen note, SHA256 checksums, and how to report a problem.
+
 Keywords: MTA model builder, MTA:SA mod creator, TXD DFF to MTA resource, GTA San Andreas model
 replacement tool, MTA vehicle mod maker, engineLoadTXD engineImportTXD engineLoadDFF
 engineReplaceModel generator, DFF preview, TXD viewer, handling.cfg converter, Pack Builder,
